@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.py[cod]
+build/
+dist/
+installer-out/
+*.spec
+*.log
+krite-preview.png
+*.exe
+*.zip
+build_info.py
+.pytest_cache/

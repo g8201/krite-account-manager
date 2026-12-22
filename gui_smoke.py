@@ -1,0 +1,288 @@
+"""Optional Linux GUI check using a local dummy X server. No Steam is launched."""
+import os
+from pathlib import Path
+import subprocess
+import time
+from contextlib import ExitStack
+
+
+def check():
+    server = subprocess.Popen(['/usr/lib/xorg/Xorg', ':94', '-config', '/etc/X11/xorg.conf', '-logfile', str(Path('xorg-smoke.log').resolve()), '-noreset', '-nolisten', 'unix', '-nolisten', 'local', '-listen', 'tcp', '-ac'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    root = None
+    context = ExitStack()
+    try:
+        os.environ['DISPLAY'] = '127.0.0.1:94'
+        import customtkinter as ctk
+        ctk.set_widget_scaling(float(os.environ.get('KRITE_SMOKE_SCALE', '1')))
+        ctk.set_window_scaling(float(os.environ.get('KRITE_SMOKE_SCALE', '1')))
+        from app import App
+        from test_accounts import fixture, A, B
+        from unittest.mock import patch
+        store, registry, launch = context.enter_context(fixture())
+        store.sync()
+        context.enter_context(patch('app.steam_root', return_value=store.root))
+        context.enter_context(patch('app.Accounts', return_value=store))
+        context.enter_context(patch('app.refresh_discord_icon', side_effect=lambda value: dict(value)))
+        from test_avatars import picture
+        from app import decode_avatar
+        context.enter_context(patch('app.Avatars.fetch', return_value=decode_avatar(picture())))
+        for attempt in range(12):
+            try:
+                root = App()
+                break
+            except Exception:
+                time.sleep(.25)
+        if root is None:
+            print('GUI unavailable: local X server connection failed')
+            return 77
+        errors = []
+        root.report_callback_exception = lambda *args: errors.append(args)
+        root.geometry('+0+0')
+        root.update()
+        initial_phase = root.phase
+        end = time.monotonic() + .6
+        while time.monotonic() < end:
+            root.update()
+            time.sleep(.02)
+        assert root.phase > initial_phase
+        def bounds(parent):
+            for widget in parent.winfo_children():
+                if widget.winfo_manager() in ('grid', 'pack'):
+                    if not widget.winfo_viewable():
+                        continue
+                    assert widget.winfo_y() >= 0, str(widget)
+                    assert widget.winfo_y() + widget.winfo_height() <= parent.winfo_height() + 2, str(widget)
+                bounds(widget)
+        bounds(root)
+        assert not hasattr(root, 'login')
+        assert not hasattr(root, 'show_token')
+        root.toggle_tokenbar()
+        root.update()
+        assert root.token.winfo_viewable()
+        assert root.token.cget('show') == ''
+        assert not hasattr(root, 'rail')
+        assert not hasattr(root, 'progress')
+        from types import SimpleNamespace
+        root.token.focus_force()
+        root.update()
+        root.clipboard_clear()
+        root.clipboard_append('clipboard_test_123')
+        russian_paste = SimpleNamespace(state=4, keycode=86, keysym='Cyrillic_em')
+        assert root.clipboard_event(russian_paste, root.token, platform='win32') == 'break'
+        assert root.token.get() == 'clipboard_test_123'
+        root.token.select_range(0, 'end')
+        root.clipboard_event(russian_paste, root.token, platform='win32')
+        assert root.token.get() == 'clipboard_test_123', 'Paste duplicated the selected token'
+        root.token.delete(0, 'end')
+        root.token._entry.event_generate('<Control-KeyPress-v>', state=4)
+        root.update()
+        assert root.token.get() == 'clipboard_test_123', 'Native Tk shortcut pasted incorrectly'
+        root.token.delete(0, 'end')
+        bounds(root)
+        assert len(root.account_rows) == 2
+        root.search.insert(0, 'second')
+        root.render_accounts()
+        assert root.account_count.cget('text').startswith('1 /')
+        root.search.delete(0, 'end')
+        root.render_accounts()
+        root.start()
+        assert 'некорректен' in root.status.cget('text')
+        assert not root.busy
+        root.update()
+        assert root.toast.winfo_viewable(), 'Desktop notification did not appear'
+        assert root.toast_title.cget('text') == 'Ошибка входа'
+        width, height, right_x, top_y = root.toast_geometry
+        assert right_x + width <= root.winfo_screenwidth()
+        assert top_y >= 0
+        assert root.toast_detail.winfo_y() + root.toast_detail.winfo_height() <= height
+        root.set_status('Готов к входу')
+        from unittest.mock import patch
+        from test_app import token
+        for confirmed, expected in ((True, 'Успешно'), (False, 'Аккаунт невалид')):
+            root.token.delete(0, 'end')
+            root.token.insert(0, token())
+            with patch('app.install_token', return_value={'steam_id': '76561198000000000', 'previous_pid': 0}), patch('app.wait_for_login', return_value=confirmed):
+                root.start()
+                deadline = time.monotonic() + 3
+                while (root.busy or expected not in root.status.cget('text')) and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(.02)
+                assert not root.busy
+                assert expected in root.status.cget('text'), root.status.cget('text')
+                assert root.toast_detail.cget('text') == root.status.cget('text')[:180]
+                assert root.toast_title.cget('text') == ('Готово' if confirmed else 'Вход не завершён')
+                assert root.enter.cget('state') == 'normal'
+                if not confirmed:
+                    assert store.load()['accounts'][A]['result'] == 'invalid'
+        root.token.delete(0, 'end')
+        root.token.insert(0, token())
+        with patch('app.install_token', side_effect=ValueError('Тестовая ошибка')):
+            root.start()
+            deadline = time.monotonic() + 3
+            while (root.busy or 'Тестовая ошибка' not in root.status.cget('text')) and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.02)
+            assert 'Тестовая ошибка' in root.status.cget('text')
+            assert not root.busy
+        root.token.delete(0, 'end')
+        root.set_status('Готов к входу')
+        import threading
+        checks = []
+        def pump(predicate):
+            deadline = time.monotonic() + 8
+            while not predicate() and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.01)
+            if not predicate():
+                import faulthandler
+                faulthandler.dump_traceback()
+            assert predicate(), (root.busy, root.status.cget('text'), root.ticket, root.next_request)
+        def waiting(sid, previous, cancel, timeout=12):
+            checks.append((sid, cancel))
+            if sid == A:
+                cancel.wait(2)
+                return False
+            return True
+        with patch('app.wait_for_login', side_effect=waiting):
+            root.account_action(A)
+            pump(lambda: bool(checks) and not root.busy)
+            old_ticket = root.ticket
+            root.account_action(B)
+            pump(lambda: not root.busy and 'Успешно' in root.status.cget('text'))
+            assert checks[0][1].is_set(), 'Previous validation was not cancelled'
+            assert root.ticket > old_ticket
+            root.messages.put(('result', old_ticket, (A, 'invalid', 'STALE RESULT')))
+            end = time.monotonic() + .1
+            while time.monotonic() < end:
+                root.update()
+                time.sleep(.01)
+            assert 'STALE' not in root.status.cget('text')
+        original_change = store.change
+        gate = threading.Event()
+        changes = []
+        active_changes = [0]
+        peak = [0]
+        def slow_change(sid, remove=False):
+            active_changes[0] += 1
+            peak[0] = max(peak[0], active_changes[0])
+            changes.append(sid)
+            try:
+                if len(changes) == 1:
+                    gate.wait(1)
+                return original_change(sid, remove)
+            finally:
+                active_changes[0] -= 1
+        with patch.object(store, 'change', side_effect=slow_change), patch('app.wait_for_login', return_value=True):
+            root.account_action(A)
+            root.account_action(B)
+            assert root.next_request == (B, False)
+            gate.set()
+            pump(lambda: changes == [A, B] and not root.busy and 'Успешно' in root.status.cget('text'))
+            assert peak[0] == 1, 'Concurrent Steam configuration writes'
+        with patch('app.wait_for_login', return_value=True):
+            root.account_action(B)
+            deadline = time.monotonic() + 3
+            while (root.busy or 'Успешно' not in root.status.cget('text')) and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.02)
+            assert not root.busy
+            assert registry['AutoLoginUser'][0] == 'second'
+        with patch.object(root, 'confirm_delete', return_value=True):
+            root.account_action(A, True)
+            deadline = time.monotonic() + 3
+            while root.busy and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.02)
+            assert not root.busy
+            assert len(root.account_rows) == 1
+            assert root.account_rows[0]['steam_id'] == B
+        root.refresh_accounts(force=True)
+        assert len(root.account_rows) == 1
+        root.update()
+        assert B in root.avatar_images
+        assert root.avatar_labels[B].cget('image') is not None
+        assert root.title() == 'krite account manager'
+        assert root.status.cget('font').cget('size') >= 14
+        assert root.status_panel.winfo_height() <= 60 * float(os.environ.get('KRITE_SMOKE_SCALE', '1'))
+        assert 'можно выбрать' not in root.status.cget('text')
+        assert root.status.cget('anchor') == 'center'
+        center = root.status.winfo_x() + root.status.winfo_width() / 2
+        assert abs(center - root.status_panel.winfo_width() / 2) < 2
+        led_center = root.status_led.winfo_y() + root.status_led.winfo_height() / 2
+        assert abs(led_center - root.status_panel.winfo_height() / 2) < 1.1
+        assert root.brand_icon.cget('image') is not None
+        assert not hasattr(root, 'checks')
+        assert not hasattr(root, 'check_widgets')
+        original_tile = root.tiles[B]
+        root.refresh_accounts(force=True)
+        root.update()
+        assert root.tiles[B] is original_tile, 'Manual refresh rebuilt unchanged account rows'
+        with patch('app.active_session', return_value=(0, int(B) & 0xffffffff)):
+            root.refresh_accounts()
+            root.update()
+            assert root.tiles[B] is original_tile, 'Active account update rebuilt account rows'
+            assert root.account_labels[B][2].cget('text') == '●  Сейчас'
+        root.refresh_accounts()
+        assert root.tiles[B] is original_tile, 'Session change rebuilt account rows'
+        for size in ('900x600', '1500x840', '900x600', '1500x840'):
+            root.geometry(size)
+            root.update()
+            assert root.tiles[B] is original_tile, 'Resize rebuilt account rows'
+            assert root.tiles[B].winfo_width() <= root.account_list.winfo_width()
+
+        from app import DeleteDialog
+        dialog = DeleteDialog(root)
+        root.update()
+        assert dialog.title() == 'Вы уверены?'
+        dialog.after(50, dialog.reject)
+        root.wait_window(dialog)
+        assert not dialog.result
+        dialog = DeleteDialog(root)
+        root.update()
+        dialog.after(50, dialog.accept)
+        root.wait_window(dialog)
+        assert dialog.result
+        # Exercise the animation clock with several cards, not just one tile.
+        doc = store.document()
+        for index in range(2, 9):
+            sid = str(int(A) + index)
+            doc['users'][sid] = {'AccountName': f'test_{index}', 'PersonaName': f'Test account {index}'}
+        from app import dump_vdf
+        store.path.write_text(dump_vdf(doc), encoding='utf-8')
+        root.refresh_accounts(force=True)
+        pump(lambda: not root.avatar_pending)
+        end = time.monotonic() + .4
+        while time.monotonic() < end:
+            root.update()
+            time.sleep(.005)
+        root.frame_intervals.clear()
+        if root.card_effects:
+            root.card_effects[0]['hover'] = True
+        root.after(1600, root.quit)
+        root.mainloop()
+        intervals = sorted(root.frame_intervals)
+        if intervals:
+            median = intervals[len(intervals) // 2]
+            print(f'Animation callback cadence with {len(root.account_rows)} cards: median {1000 * median:.2f} ms, {1 / median:.1f} Hz on Linux test display')
+        if root.card_effects:
+            root.card_effects[0]['hover'] = False
+        root.update()
+        from PIL import ImageGrab
+        ImageGrab.grab(bbox=(0, 0, root.winfo_width(), root.winfo_height()), xdisplay=os.environ['DISPLAY']).save('krite-preview.png')
+        assert not errors, errors
+        print('GUI passed: visible token, Russian-layout clipboard handler, native Ctrl+V without duplicate paste, compact status, removed lines, animation, avatars, switching during checks, queued switching and deletion')
+        return 0
+    finally:
+        if root is not None:
+            root.close()
+        context.close()
+        server.terminate()
+        try:
+            server.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=3)
+
+
+if __name__ == '__main__':
+    raise SystemExit(check())

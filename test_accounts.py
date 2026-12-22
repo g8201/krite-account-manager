@@ -1,0 +1,128 @@
+from contextlib import contextmanager
+from pathlib import Path
+import os
+import sys
+import tempfile
+import types
+import unittest
+from unittest.mock import patch
+
+import app
+
+A = '76561198000000000'
+B = '76561198000000001'
+
+
+@contextmanager
+def fixture(fail=False):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        steam = root / 'Steam'
+        (steam / 'config').mkdir(parents=True)
+        (steam / 'steam.exe').touch()
+        doc = {'unrelated': 'preserve', 'users': {
+            A: {'AccountName': 'first', 'PersonaName': 'Первый', 'RememberPassword': '1', 'Custom': 'keep'},
+            B: {'AccountName': 'second', 'PersonaName': 'Второй', 'RememberPassword': '1', 'Custom': 'also keep'}}}
+        path = steam / 'config' / 'loginusers.vdf'
+        path.write_text(app.dump_vdf(doc), encoding='utf-8')
+        registry = {'AutoLoginUser': ('first', 1), 'RememberPassword': (1, 4)}
+        class Key:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                pass
+        def query(key, name):
+            if name not in registry:
+                raise FileNotFoundError(name)
+            return registry[name]
+        def delete(key, name):
+            if name not in registry:
+                raise FileNotFoundError(name)
+            del registry[name]
+        fake = types.SimpleNamespace(HKEY_CURRENT_USER=1, KEY_READ=1, KEY_WRITE=2, REG_SZ=1, REG_DWORD=4,
+            OpenKey=lambda *args: Key(), QueryValueEx=query, DeleteValue=delete,
+            SetValueEx=lambda key, name, reserved, kind, value: registry.__setitem__(name, (value, kind)))
+        with patch.dict(sys.modules, winreg=fake), patch.dict(os.environ, LOCALAPPDATA=str(root / 'Local')), patch.object(app, 'close_steam'), patch.object(app, 'active_session', return_value=(9, 0)), patch.object(app.subprocess, 'Popen', side_effect=OSError('test') if fail else None) as launch:
+            store = app.Accounts(steam, root / 'accounts.json')
+            yield store, registry, launch
+
+
+class AccountTests(unittest.TestCase):
+    def test_token_import_reuses_saved_login_and_disables_chooser(self):
+        from test_app import token
+        with fixture() as (store, registry, _):
+            registry['SteamPath'] = (str(store.root), 1)
+            with patch.object(sys, 'platform', 'win32'), patch.object(app, 'protect', return_value='encrypted'):
+                app.install_token(token(sub=A), '')
+            self.assertEqual(store.document()['users'][A]['AccountName'], 'first')
+            self.assertEqual(registry['AutoLoginUser'][0], 'first')
+            config = app.parse_vdf((store.root / 'config' / 'config.vdf').read_text())
+            self.assertEqual(app.branch(config, 'InstallConfigStore', 'Software', 'Valve', 'Steam')['AlwaysShowUserChooser'], '0')
+    def test_import_all_and_no_duplicates(self):
+        with fixture() as (store, _, launch):
+            self.assertEqual({r['steam_id'] for r in store.sync()}, {A, B})
+            self.assertEqual(len(store.sync()), 2)
+            launch.assert_not_called()
+
+    def test_switch_updates_flags_and_preserves_unknown_fields(self):
+        with fixture() as (store, registry, launch):
+            store.sync()
+            result = store.change(B)
+            doc = store.document()
+            self.assertEqual(doc['unrelated'], 'preserve')
+            self.assertEqual(doc['users'][A]['Custom'], 'keep')
+            self.assertEqual(doc['users'][A]['AutoLogin'], '0')
+            self.assertEqual(doc['users'][B]['AutoLogin'], '1')
+            self.assertEqual(registry['AutoLoginUser'], ('second', 1))
+            config = app.parse_vdf((store.root / 'config' / 'config.vdf').read_text())
+            self.assertEqual(app.branch(config, 'InstallConfigStore', 'Software', 'Valve', 'Steam')['AlwaysShowUserChooser'], '0')
+            self.assertTrue(Path(result['backup']).is_dir())
+            launch.assert_called_once()
+
+    def test_delete_persists_and_keeps_games_and_other_user(self):
+        with fixture() as (store, registry, launch):
+            store.sync()
+            userdata = store.root / 'userdata' / '123' / 'save.dat'
+            userdata.parent.mkdir(parents=True)
+            userdata.write_bytes(b'keep')
+            store.change(A, remove=True)
+            self.assertEqual({r['steam_id'] for r in store.sync()}, {B})
+            self.assertNotIn(A, store.document()['users'])
+            self.assertEqual(userdata.read_bytes(), b'keep')
+            self.assertEqual(registry['AutoLoginUser'], ('', 1))
+            launch.assert_not_called()
+
+    def test_history_survives_missing_login_file(self):
+        with fixture() as (store, _, launch):
+            store.sync()
+            store.path.unlink()
+            self.assertEqual(len(store.sync()), 2)
+            store.change(B)
+            self.assertIn(B, store.document()['users'])
+            launch.assert_called_once()
+
+    def test_launch_failure_rolls_back_files_and_registry(self):
+        with fixture(fail=True) as (store, registry, _):
+            store.sync()
+            before = store.path.read_bytes(), store.state.read_bytes(), dict(registry)
+            with self.assertRaises(OSError):
+                store.change(B)
+            self.assertEqual((store.path.read_bytes(), store.state.read_bytes(), registry), before)
+
+    def test_corrupt_login_file_is_not_overwritten(self):
+        with fixture() as (store, _, launch):
+            store.sync()
+            store.path.write_text('"users" {', encoding='utf-8')
+            with self.assertRaises(ValueError):
+                store.change(B)
+            self.assertEqual(store.path.read_text(), '"users" {')
+            launch.assert_not_called()
+
+    def test_new_external_login_readds_deleted_account(self):
+        with fixture() as (store, _, _):
+            store.sync()
+            store.change(A, remove=True)
+            doc = store.document()
+            doc['users'][A] = {'AccountName': 'first', 'PersonaName': 'Первый'}
+            store.path.write_text(app.dump_vdf(doc), encoding='utf-8')
+            self.assertEqual(len(store.sync()), 2)
