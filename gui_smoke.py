@@ -285,6 +285,7 @@ def check():
         hidden = [tile for tile in cards.values()
                   if tile.winfo_rooty() >= viewport.winfo_rooty() + viewport.winfo_height()]
         assert hidden
+        expected_colors = {fx["frame"]: root.ACTIVE_CARD if fx["active"] else root.CARD for fx in root.card_effects}
         scale = float(os.environ.get('KRITE_SMOKE_SCALE', '1'))
         for w, h in ((1920, 1080), (2560, 1440), (3840, 2160)):
             root.geometry(f'{round(w/scale)}x{round(h/scale)}')
@@ -294,7 +295,7 @@ def check():
                 root.update()
                 for tile in hidden:
                     if tile.winfo_rooty() < viewport.winfo_rooty() + viewport.winfo_height():
-                        assert tile.cget('fg_color') == root.CARD, 'Newly visible card flashed'
+                        assert tile.cget('fg_color') == expected_colors[tile], 'Newly visible card flashed'
                 time.sleep(.008)
             assert cards == root.tiles
             assert root.winfo_width() <= w + 2

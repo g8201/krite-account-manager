@@ -921,15 +921,16 @@ def display_scale(dpi, width, height):
     return max(1.0, min(dpi / 96, (width - 100) / 1080, (height - 110) / 720))
 
 class App(ctk.CTk):
-    BG = '#100e18'
-    CARD = '#231e30'
-    CARD_HOVER = '#30283d'
-    EDGE = '#50415f'
-    ACCENT = '#a27aca'
-    GLOW = '#c9a0f4'
-    TEXT = '#f6f1fb'
-    MUTED = '#ae9fbf'
-    WINDOW_OPACITY = 0.91
+    BG = '#100f19'
+    CARD = '#1b1929'
+    ACTIVE_CARD = '#29223f'
+    CARD_HOVER = '#28243b'
+    EDGE = '#312e44'
+    ACCENT = '#9574ec'
+    GLOW = '#c2a6ff'
+    TEXT = '#f6f5ff'
+    MUTED = '#b1aec8'
+    WINDOW_OPACITY = 0.96
     INTRO_DURATION = 0.28
 
     def __init__(self):
@@ -998,46 +999,49 @@ class App(ctk.CTk):
             self.iconbitmap(default=str(icon))
         self.columnconfigure(0, weight=1)
         self.rowconfigure(2, weight=1)
-        header = ctk.CTkFrame(self, height=70, corner_radius=22, fg_color=self.CARD, border_width=1, border_color=self.EDGE)
+        header = ctk.CTkFrame(self, height=68, corner_radius=0, fg_color=self.BG)
         self.header_panel = header
-        header.grid(row=0, column=0, sticky='ew', padx=26, pady=(22, 12))
+        header.grid(row=0, column=0, sticky='ew', padx=26, pady=(12, 8))
         header.grid_propagate(False)
         header.columnconfigure(1, weight=1)
         brand = decode_avatar((asset_root / 'assets' / 'brand.png').read_bytes())
         self.brand_image = ctk.CTkImage(light_image=brand, dark_image=brand, size=(42, 42))
         self.brand_icon = ctk.CTkLabel(header, text='', image=self.brand_image, width=42, height=42)
-        self.brand_icon.grid(row=0, column=0, rowspan=2, padx=(18, 12), pady=12)
-        ctk.CTkLabel(header, text='Krite Account Manager', anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 20, 'bold')).grid(row=0, column=1, sticky='sew', pady=(10, 0))
-        self.current_account = ctk.CTkLabel(header, text='Steam is not running', anchor='w', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 11))
+        self.brand_icon.grid(row=0, column=0, rowspan=2, padx=(0, 13), pady=12)
+        ctk.CTkLabel(header, text='Krite Account Manager', height=26, anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 20, 'bold')).grid(row=0, column=1, sticky='sew', pady=(10, 0))
+        self.current_account = ctk.CTkLabel(header, text='Steam is not running', height=20, anchor='w', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 11))
         self.current_account.grid(row=1, column=1, sticky='new', pady=(0, 10))
-        self.add_button = ctk.CTkButton(header, text='+  Add account', width=174, height=38, corner_radius=12, fg_color='#76539c', hover_color=self.ACCENT, font=ctk.CTkFont(self.display_font, 12, 'bold'), command=self.toggle_tokenbar)
-        self.add_button.grid(row=0, column=2, rowspan=2, padx=(12, 16))
-        self.update_button = ctk.CTkButton(header, text='Check for updates', width=165, height=38, corner_radius=12, fg_color='#584078', hover_color=self.ACCENT, command=self.update_action)
-        self.update_button.grid(row=0, column=3, rowspan=2, padx=(0, 16))
-        tools = ctk.CTkFrame(self, height=64, corner_radius=20, fg_color=self.CARD, border_width=1, border_color=self.EDGE)
+        self.add_button = ctk.CTkButton(header, text='+  Add account', width=174, height=38, corner_radius=12, fg_color='#7955d5', hover_color=self.ACCENT, font=ctk.CTkFont(self.display_font, 12, 'bold'), command=self.toggle_tokenbar)
+        self.add_button.grid(row=0, column=3, rowspan=2, padx=(10, 0))
+        self.update_button = ctk.CTkButton(header, text='Check for updates', width=165, height=38, corner_radius=12, fg_color=self.CARD, border_width=1, border_color=self.EDGE, hover_color=self.CARD_HOVER, command=self.update_action)
+        self.update_button.grid(row=0, column=2, rowspan=2, padx=(10, 0))
+        tools = ctk.CTkFrame(self, height=54, corner_radius=0, fg_color=self.BG)
         self.tools_panel = tools
         tools.grid(row=1, column=0, sticky='ew', padx=26, pady=(0, 12))
         tools.grid_propagate(False)
-        tools.columnconfigure(0, weight=1)
-        self.search = ctk.CTkEntry(tools, placeholder_text='Search accounts', height=38, corner_radius=11, fg_color='#17131f', border_color='#463550', border_width=1)
-        self.search.grid(row=0, column=0, sticky='ew', padx=(14, 14), pady=12)
+        tools.columnconfigure(2, weight=1)
+        ctk.CTkLabel(tools, text='Accounts', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 18, 'bold')).grid(row=0, column=0, sticky='w')
+        self.search = ctk.CTkEntry(tools, placeholder_text='Search accounts', height=38, corner_radius=11, fg_color='#191725', border_color='#39344e', border_width=1)
+        self.search.configure(width=275, placeholder_text_color=self.MUTED)
+        self.search.grid(row=0, column=3, sticky='e', padx=(14, 10), pady=8)
         self.search.bind('<KeyRelease>', lambda event: self.render_accounts())
         self.search.bind('<Control-KeyPress>', lambda event: self.clipboard_event(event, self.search), add='+')
         self.account_count = ctk.CTkLabel(tools, text='Accounts', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 12))
-        self.account_count.grid(row=0, column=1, padx=(0, 15))
-        ctk.CTkButton(tools, text='Refresh', width=95, height=36, corner_radius=11, fg_color='#382b47', hover_color='#654577', command=lambda: self.refresh_accounts(reload_avatars=True)).grid(row=0, column=2, padx=(0, 14))
-        self.account_list = ctk.CTkScrollableFrame(self, fg_color='transparent', scrollbar_button_color='#705182', scrollbar_button_hover_color='#a57bc4')
+        self.account_count.configure(width=62, height=24, corner_radius=12, fg_color='#28213e', text_color='#d2bbff')
+        self.account_count.grid(row=0, column=1, padx=(10, 0))
+        ctk.CTkButton(tools, text='Refresh', width=95, height=36, corner_radius=11, fg_color='#302b46', hover_color='#453b64', command=lambda: self.refresh_accounts(reload_avatars=True)).grid(row=0, column=4)
+        self.account_list = ctk.CTkScrollableFrame(self, fg_color='transparent', scrollbar_button_color='#403853', scrollbar_button_hover_color='#a57bc4')
         self.account_list.grid(row=2, column=0, sticky='nsew', padx=19, pady=(0, 12))
         self.token_bar = ctk.CTkFrame(self, corner_radius=17, fg_color=self.CARD, border_width=1, border_color=self.EDGE)
         self.token_bar.grid(row=3, column=0, sticky='ew', padx=26, pady=(0, 12))
         self.token_bar.columnconfigure(0, weight=1)
-        self.token = ctk.CTkEntry(self.token_bar, placeholder_text='Paste account token', show='', height=42, corner_radius=11, fg_color='#17131f', border_color='#463550', font=ctk.CTkFont('Consolas', 12))
-        self.token.grid(row=0, column=0, sticky='ew', padx=(14, 12), pady=12)
+        self.token = ctk.CTkEntry(self.token_bar, placeholder_text='Paste account token', show='', height=42, corner_radius=11, fg_color='#191725', border_color='#39344e', font=ctk.CTkFont('Consolas', 12))
+        self.token.grid(row=0, column=0, sticky='ew', padx=(14, 12), pady=8)
         self.token.bind('<Return>', lambda event: self.start())
         self.token.bind('<Control-KeyPress>', lambda event: self.clipboard_event(event, self.token), add='+')
-        self.enter = ctk.CTkButton(self.token_bar, text='Sign in with token', width=160, height=42, corner_radius=11, fg_color='#76539c', hover_color=self.ACCENT, command=self.start)
+        self.enter = ctk.CTkButton(self.token_bar, text='Sign in with token', width=160, height=42, corner_radius=11, fg_color='#7955d5', hover_color=self.ACCENT, command=self.start)
         self.enter.grid(row=0, column=1, padx=(0, 12))
-        ctk.CTkButton(self.token_bar, text='×', width=32, height=32, corner_radius=10, fg_color='#382b47', hover_color='#654577', command=self.toggle_tokenbar).grid(row=0, column=2, padx=(0, 12))
+        ctk.CTkButton(self.token_bar, text='×', width=32, height=32, corner_radius=10, fg_color='#302b46', hover_color='#453b64', command=self.toggle_tokenbar).grid(row=0, column=2, padx=(0, 12))
         self.token_bar.grid_remove()
         self.status_panel = ctk.CTkFrame(self, height=44, corner_radius=18, fg_color=self.CARD, border_width=1, border_color=self.EDGE)
         self.status_panel.grid(row=4, column=0, sticky='ew', padx=26, pady=(0, 18))
@@ -1188,7 +1192,7 @@ class App(ctk.CTk):
                     if detail_label.cget('text') != detail:
                         detail_label.configure(text=detail)
                     if state_label.cget('text') != state:
-                        state_label.configure(text=state, text_color='#b7e9c9' if current else '#e9a1b5')
+                        state_label.configure(text=state, fg_color='#193b37' if current else '#432539' if state else 'transparent', text_color='#b7e9c9' if current else '#e9a1b5')
                     effect['active'] = current
             current = next((row for row in self.account_rows if int(row['steam_id']) & 4294967295 == active), None)
             caption = 'Current · ' + (current.get('name') or current['steam_id']) if current else 'Steam is not running'
@@ -1220,8 +1224,8 @@ class App(ctk.CTk):
             sid = account['steam_id']
             current = int(sid) & 4294967295 == active
             invalid = account.get('result') == 'invalid'
-            tile = ctk.CTkFrame(self.account_list, height=76, corner_radius=20, fg_color=self.CARD, border_width=1, border_color='#8565a1' if current else self.EDGE)
-            tile.pack(fill='x', padx=8, pady=5)
+            tile = ctk.CTkFrame(self.account_list, height=68, corner_radius=15, fg_color=self.ACTIVE_CARD if current else self.CARD, border_width=1, border_color='#8565a1' if current else self.EDGE)
+            tile.pack(fill='x', padx=8, pady=3)
             tile.grid_propagate(False)
             tile.grid_anchor('w')
             tile.grid_columnconfigure(1, weight=1)
@@ -1230,18 +1234,18 @@ class App(ctk.CTk):
             self.card_effects.append(effect)
             picture = self.avatar_images.get(sid)
             name = ' '.join(str(account.get('name') or account.get('login') or sid).split())
-            avatar = ctk.CTkLabel(tile, text='' if picture else name[:1].upper(), image=picture, width=48, height=48, corner_radius=24, fg_color='transparent' if picture else '#604277', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 21, 'bold'))
-            avatar.grid(row=0, column=0, rowspan=2, padx=(14, 12), pady=12)
+            avatar = ctk.CTkLabel(tile, text='' if picture else name[:1].upper(), image=picture, width=42, height=42, corner_radius=21, fg_color='transparent' if picture else '#604277', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 21, 'bold'))
+            avatar.grid(row=0, column=0, rowspan=2, padx=(14, 12), pady=8)
             self.avatar_labels[sid] = avatar
-            title_label = ctk.CTkLabel(tile, text=name[:38], anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 15, 'bold'))
+            title_label = ctk.CTkLabel(tile, text=name[:38], height=22, anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 15, 'bold'))
             title_label.grid(row=0, column=1, sticky='sew', pady=(11, 0))
-            detail_label = ctk.CTkLabel(tile, text=(account.get('login') or sid)[:38], anchor='w', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 11))
+            detail_label = ctk.CTkLabel(tile, text=(account.get('login') or sid)[:38], height=19, anchor='w', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 11))
             detail_label.grid(row=1, column=1, sticky='new', pady=(0, 12))
             label = '●  Current' if current else 'Sign-in incomplete' if invalid else ''
-            state_label = ctk.CTkLabel(tile, text=label, width=142, text_color='#b7e9c9' if current else '#e9a1b5', font=ctk.CTkFont(self.display_font, 11))
+            state_label = ctk.CTkLabel(tile, text=label, width=136, height=26, corner_radius=13, fg_color='#193b37' if current else '#432539' if label else 'transparent', text_color='#b7e9c9' if current else '#e9a1b5', font=ctk.CTkFont(self.display_font, 11))
             state_label.grid(row=0, column=2, rowspan=2, padx=8)
-            ctk.CTkButton(tile, text='Sign in', width=92, height=34, corner_radius=11, fg_color='#76539c', hover_color=self.ACCENT, command=lambda selected=sid: self.account_action(selected)).grid(row=0, column=3, rowspan=2, padx=(8, 8))
-            ctk.CTkButton(tile, text='×', width=34, height=34, corner_radius=11, fg_color='#382b47', hover_color='#74445d', command=lambda selected=sid: self.account_action(selected, True)).grid(row=0, column=4, rowspan=2, padx=(0, 16))
+            ctk.CTkButton(tile, text='Sign in', width=88, height=32, corner_radius=10, text_color='#e3d9ff', fg_color='#393052', hover_color='#584382', command=lambda selected=sid: self.account_action(selected)).grid(row=0, column=3, rowspan=2, padx=(8, 8))
+            ctk.CTkButton(tile, text='×', width=32, height=32, corner_radius=10, text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 18), fg_color='transparent', hover_color='#74445d', command=lambda selected=sid: self.account_action(selected, True)).grid(row=0, column=4, rowspan=2, padx=(0, 16))
             self.account_labels[sid] = (title_label, detail_label, state_label)
             self.request_avatar(sid)
             for widget in (tile, avatar):
@@ -1365,8 +1369,8 @@ class App(ctk.CTk):
             pulse = (math.sin(self.phase + effect['index'] * 0.9) + 1) * 0.5
             base_border = self.ACCENT if effect['active'] else self.EDGE
             pulse_color = self.GLOW
-            surface = self.blend(self.CARD, self.CARD_HOVER, effect['value'])
-            rim = self.blend(base_border, pulse_color, pulse * 0.4)
+            surface = self.blend(self.ACTIVE_CARD if effect['active'] else self.CARD, self.CARD_HOVER, effect['value'])
+            rim = self.blend(base_border, pulse_color, pulse * 0.16 if effect['active'] else 0)
             colors = (surface, self.blend(rim, self.GLOW, effect['value']))
             changes = {}
             previous = effect['colors']
@@ -1521,7 +1525,7 @@ class App(ctk.CTk):
                 if stage == 'avatar':
                     self.avatar_pending.discard(identifier)
                     if payload is not None:
-                        self.avatar_images[identifier] = ctk.CTkImage(light_image=payload, dark_image=payload, size=(48, 48))
+                        self.avatar_images[identifier] = ctk.CTkImage(light_image=payload, dark_image=payload, size=(42, 42))
                         label = self.avatar_labels.get(identifier)
                         if label is not None and label.winfo_exists():
                             label.configure(image=self.avatar_images[identifier], text='', fg_color='transparent')
