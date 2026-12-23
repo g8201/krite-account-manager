@@ -4,7 +4,9 @@ from pathlib import Path
 
 TRANSLATIONS = {
     'Steam не подтвердил вход · время ожидания истекло': 'Steam sign-in confirmation timed out',
-    'Steam просит войти · проверьте данные аккаунта': 'Steam requests sign-in · check account details',
+    'Ошибка входа в Steam · неверные данные': 'Steam sign-in error · incorrect details',
+    'Ошибка входа в Steam': 'Steam sign-in error',
+    'Неверные данные · Steam запросил вход': 'Incorrect details · Steam requested sign-in',
     'Неверные данные аккаунта · вход не завершён': 'Incorrect account details · sign-in incomplete',
     'Загрузка ': 'Downloading ',
     'Не удалось скачать обновление': 'Could not download update',

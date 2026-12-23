@@ -90,10 +90,12 @@ def check():
             root.update()
             assert root.hovered_tile() is tile, str(widget)
         tile = root.tiles[A]
+        before_pin = root.status.cget('text')
         original = dict(root.tiles)
         start_y = tile.winfo_y()
         tile.grid_slaves(row=0, column=4)[0].invoke()
         root.update()
+        assert root.status.cget('text') == before_pin
         assert next(iter(root.tiles)) == A and store.load()['accounts'][A]['pinned']
         positions = []
         end = time.monotonic() + 1
@@ -107,6 +109,7 @@ def check():
         root.pin_filter.invoke()
         assert list(root.tiles) == [A]
         root.tiles[A].grid_slaves(row=0, column=4)[0].invoke()
+        assert root.status.cget('text') == before_pin
         assert not root.tiles
         root.pin_filter.invoke()
         root.update()
@@ -141,6 +144,12 @@ def check():
             time.sleep(.01)
         assert root.wave_offset != wave
         assert strip_colors() != start_color, 'Notification gradient did not animate'
+        from app import LOGIN_PROMPT
+        root.set_status(LOGIN_PROMPT, 'invalid')
+        root.update()
+        assert root.toast_title.cget('text') == 'Ошибка входа в Steam'
+        assert 'Неверные данные' in root.toast_detail.cget('text')
+        assert root.toast_until is not None
         with patch('update_client.available_release', return_value=None) as lookup:
             root.update_action()
             deadline = time.monotonic() + 2
@@ -354,6 +363,23 @@ def check():
         root.update()
         assert root.hovered_tile() is None
         cards = dict(root.tiles)
+        bottom = list(root.tiles)[-1]
+        for _ in range(2):
+            ticks = []
+            advance = root.animate_pin
+            def measured(now):
+                ticks.append(now)
+                advance(now)
+            with patch.object(root, 'animate_pin', side_effect=measured):
+                root.toggle_pin(bottom)
+                root.after(650, root.quit)
+                root.mainloop()
+            assert root.pin_motion is None and cards == root.tiles
+            assert len(ticks) > 5
+            print('8-row pin motion: %.1f Hz, longest interval %.1f ms' % (
+                (len(ticks) - 1) / (ticks[-1] - ticks[0]), 1000 * max(b-a for a,b in zip(ticks,ticks[1:]))))
+        viewport.yview_moveto(0)
+        root.update()
         hidden = [tile for tile in cards.values()
                   if tile.winfo_rooty() >= viewport.winfo_rooty() + viewport.winfo_height()]
         assert hidden

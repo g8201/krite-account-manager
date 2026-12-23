@@ -1,47 +1,46 @@
 $ErrorActionPreference = 'Stop'
+
+function Test-SteamSignInLabels([string[]] $Labels) {
+    $hasQr = $Labels -match '^(?:или\s+qr[- ]?код(?:ом)?|or\s+(?:use\s+)?(?:a\s+)?qr\s*code)$'
+    $hasName = $Labels -match '^(?:войдите,?\s+используя имя аккаунта|sign in with account name|имя аккаунта|account name)$'
+    $hasPassword = $Labels -match '^(?:пароль|password)$'
+    return ($hasName.Count -gt 0 -and ($hasQr.Count -gt 0 -or $hasPassword.Count -gt 0))
+}
+
 try {
     Add-Type -AssemblyName UIAutomationClient
     Add-Type -AssemblyName UIAutomationTypes
     $scope = [System.Windows.Automation.TreeScope]
     $element = [System.Windows.Automation.AutomationElement]
-    $condition = [System.Windows.Automation.PropertyCondition]
-    $password = [System.Windows.Automation.PropertyCondition]::new($element::IsPasswordProperty, $true)
+    $text = [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+    $button = [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
     $visible = [System.Windows.Automation.PropertyCondition]::new($element::IsOffscreenProperty, $false)
-    $passwordVisible = [System.Windows.Automation.AndCondition]::new($password, $visible)
-    $buttons = [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
-    $labels = [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+    $controls = [System.Windows.Automation.OrCondition]::new($text, $button)
+    $public = [System.Windows.Automation.AndCondition]::new($controls, $visible)
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $hits = 0
     while ($clock.Elapsed.TotalSeconds -lt 12) {
-        $found = $false
         $ids = @(Get-Process -Name steam,steamwebhelper -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
         $roots = $element::RootElement.FindAll($scope::Children, [System.Windows.Automation.Condition]::TrueCondition)
         foreach ($window in $roots) {
             try {
                 if ($ids -notcontains $window.Current.ProcessId -or $window.Current.IsOffscreen) { continue }
-                $edit = $window.FindFirst($scope::Descendants, $passwordVisible)
-                if ($null -eq $edit -or -not $edit.Current.IsEnabled) { continue }
-                $choices = $window.FindAll($scope::Descendants, $buttons)
-                foreach ($button in $choices) {
-                    if (-not $button.Current.IsOffscreen -and $button.Current.Name.Trim() -match '^(?i:войти|вход|sign in|log in|login)$') {
-                        $found = $true
-                        break
-                    }
+                if ($window.Current.Name.Trim() -match '^(?:sign in to steam|steam login|вход в steam|войти в steam)$') { exit 42 }
+                $size = $window.Current.BoundingRectangle
+                if ($size.Width -lt 280 -or $size.Height -lt 180) { continue }
+                # Only visible captions, no input fields or account values.
+                $captions = @(foreach ($item in $window.FindAll($scope::Descendants, $public)) {
+                    ($item.Current.Name.Trim() -replace '\s+', ' ')
+                })
+                if (Test-SteamSignInLabels $captions) {
+                    if ($captions -match 'incorrect account name or password|неверное имя аккаунта или пароль|неверный пароль') { exit 43 }
+                    exit 42
                 }
-                if ($found) {
-                    # Only inspect visible static error labels, never edit values.
-                    foreach ($label in $window.FindAll($scope::Descendants, $labels)) {
-                        if (-not $label.Current.IsOffscreen -and $label.Current.Name -match '(?i:incorrect account name or password|please check your password and account name|неверное имя аккаунта или пароль|проверьте пароль и имя аккаунта|неверный пароль)') {
-                            exit 43
-                        }
-                    }
-                    break
-                }
+                if (($captions -match '^(?:войти|sign in|log in)$') -and
+                    ($captions -match '^(?:пароль|password)$') -and
+                    ($captions -match '^(?:запомнить меня|remember me)$')) { exit 42 }
             } catch { }
         }
-        if ($found) { $hits++ } else { $hits = 0 }
-        if ($hits -ge 3) { exit 42 }
-        Start-Sleep -Milliseconds 250
+        Start-Sleep -Milliseconds 110
     }
 } catch { exit 0 }
 exit 0

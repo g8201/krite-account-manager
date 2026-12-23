@@ -99,3 +99,14 @@ class IntegrationTests(unittest.TestCase):
         app.subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
                             "$ErrorActionPreference='Stop'; [Console]::InputEncoding=[Text.Encoding]::UTF8; $null=[scriptblock]::Create([Console]::In.ReadToEnd())"],
                            input=script, encoding='utf-8', check=True, timeout=15)
+
+    @unittest.skipUnless(app.sys.platform == 'win32', 'requires Windows PowerShell')
+    def test_steam_form_labels(self):
+        script = (app.Path(__file__).parent / 'assets' / 'steam_login_watch.ps1').read_text(encoding='utf-8')
+        checks = script.split('\ntry {', 1)[0] + """
+if (-not (Test-SteamSignInLabels @('ВОЙДИТЕ, ИСПОЛЬЗУЯ ИМЯ АККАУНТА', 'ИЛИ QR-КОД'))) { exit 1 }
+if (-not (Test-SteamSignInLabels @('Sign in with account name', 'Password'))) { exit 2 }
+if (Test-SteamSignInLabels @('Steam', 'Library', 'Password')) { exit 3 }
+"""
+        app.subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', checks],
+                           check=True, timeout=15)

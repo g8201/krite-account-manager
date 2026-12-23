@@ -33,7 +33,7 @@ except ImportError:
     VERSION = '1.0.0'
 LANGUAGE = 'en'
 FAILED_LOGIN = 'Steam sign-in confirmation timed out'
-LOGIN_PROMPT = 'Steam requests sign-in · check account details'
+LOGIN_PROMPT = 'Steam sign-in error · incorrect details'
 LOGIN_REJECTED = 'Incorrect account details · sign-in incomplete'
 
 def clipboard_shortcut(event, platform=None):
@@ -380,7 +380,7 @@ def monitor_login(steam_id, previous_pid=0, cancel=None, timeout=12, watcher=Non
         else:
             confirmed = None
         if cancel is not None:
-            cancel.wait(0.25)
+            cancel.wait(0.06 if watcher is not None else 0.25)
         else:
             time.sleep(0.25)
     return False
@@ -1045,6 +1045,7 @@ class App(ctk.CTk):
         self.account_signature = None
         self.pinned_only = False
         self.pin_motion = None
+        self.pin_timer = None
         self.pin_icons = (pin_image(False), pin_image(True))
         self.accounts = None
         self.avatar_images = {}
@@ -1206,6 +1207,9 @@ class App(ctk.CTk):
             self.close()
 
     def collect_ui_cycles(self):
+        if self.pin_motion is not None:
+            self.gc_job = self.after(500, self.collect_ui_cycles)
+            return
         gc.collect()
         self.gc_job = self.after(2000, self.collect_ui_cycles)
 
@@ -1257,6 +1261,9 @@ class App(ctk.CTk):
             self.status.configure(wraplength=max(1, int(width) - 4))
 
     def refresh_loop(self):
+        if self.pin_motion is not None:
+            self.accounts_refresh_job = self.after(500, self.refresh_loop)
+            return
         self.refresh_accounts()
         self.accounts_refresh_job = self.after(4000, self.refresh_loop)
 
@@ -1329,7 +1336,6 @@ class App(ctk.CTk):
         signature = tuple(((row['steam_id'], row.get('pinned', False)) for row in self.account_rows))
         self.account_signature = (signature, self.account_signature[1])
         self.move_pin(sid, pinned)
-        self.set_status('Account pinned' if pinned else 'Account unpinned')
     ROW_STEP = 80
 
     def move_pin(self, sid, pinned):
@@ -1359,24 +1365,46 @@ class App(ctk.CTk):
         canvas = self.account_list._parent_canvas
         scroll = canvas.yview()[0]
         goal = min(scroll, positions[sid] / len(self.tiles)) if pinned else scroll
-        self.pin_motion = (time.perf_counter(), moves, scroll, goal)
+        if not moves and scroll == goal:
+            self.finish_pin()
+            return
+        if sys.platform == 'win32' and self.pin_timer is None:
+            try:
+                timer = ctypes.WinDLL('winmm')
+                if timer.timeBeginPeriod(1) == 0:
+                    self.pin_timer = timer
+            except (OSError, AttributeError):
+                pass
+        distance = max((abs(end - start) for _, start, end in moves), default=0)
+        duration = min(0.52, 0.31 + 0.0003 * distance)
+        self.pin_motion = (time.perf_counter(), moves, scroll, goal, duration, scale)
+
+    def finish_pin(self):
+        self.pin_motion = None
+        if self.pin_timer is not None:
+            self.pin_timer.timeEndPeriod(1)
+            self.pin_timer = None
 
     def animate_pin(self, now):
-        start, moves, scroll, goal = self.pin_motion
-        t = min(1.0, max(0.0, (now - start) / 0.32))
+        start, moves, scroll, goal, duration, scale = self.pin_motion
+        t = min(1.0, max(0.0, (now - start) / duration))
         mix = t * t * (3 - 2 * t)
         for tile, source, target in moves:
-            tile.place(y=source + (target - source) * mix, relwidth=1)
+            if t >= 1:
+                tile.place(y=target, relwidth=1)
+            else:
+                y = round((source + (target - source) * mix) * scale)
+                self.tk.call('place', 'configure', tile._w, '-y', y)
         if goal != scroll:
             self.account_list._parent_canvas.yview_moveto(scroll + (goal - scroll) * mix)
         if t >= 1:
-            self.pin_motion = None
+            self.finish_pin()
 
     def render_accounts(self, active=None):
         if not hasattr(self, 'account_list'):
             return
         active = active if active is not None else self.account_signature[1] if self.account_signature else 0
-        self.pin_motion = None
+        self.finish_pin()
         for widget in self.account_list.winfo_children():
             widget.destroy()
         self.avatar_labels = {}
@@ -1559,8 +1587,9 @@ class App(ctk.CTk):
         bottom = top + viewport.winfo_height()
         if self.pin_motion is not None:
             self.animate_pin(now)
-        hovered = self.hovered_tile()
-        for effect in self.card_effects:
+        moving = self.pin_motion is not None
+        hovered = None if moving else self.hovered_tile()
+        for effect in () if moving else self.card_effects:
             tile = effect['frame']
             effect['hover'] = hovered is tile
             y = tile.winfo_rooty()
@@ -1587,8 +1616,8 @@ class App(ctk.CTk):
                 effect['colors'] = colors
         self.draw_wave(now)
         self.animation_next += 1 / 60
-        if self.animation_next < time.perf_counter():
-            self.animation_next = time.perf_counter() + 1 / 60
+        if self.animation_next < time.perf_counter() - 1 / 60:
+            self.animation_next = time.perf_counter()
         delay = max(1, math.ceil((self.animation_next - time.perf_counter()) * 1000))
         self.animation_job = self.after(delay, self.animate)
 
@@ -1654,7 +1683,7 @@ class App(ctk.CTk):
             except (AttributeError, OSError):
                 pass
         scale = self.toast_detail._get_widget_scaling()
-        width = min(round(360 * scale), max(round(280 * scale), right - left - 32))
+        width = min(round(372 * scale), max(round(280 * scale), right - left - 32))
         return (width, max(left + 16, right - width - 18), top + 18)
 
     def show_toast(self, text, kind, color):
@@ -1666,26 +1695,28 @@ class App(ctk.CTk):
             self.toast.attributes('-topmost', True)
             if sys.platform == 'win32':
                 self.toast.attributes('-transparentcolor', self.toast_mask)
-            panel = ctk.CTkFrame(self.toast, corner_radius=19, fg_color=self.CARD, bg_color=self.toast_mask, border_width=1, border_color=self.EDGE)
+            panel = ctk.CTkFrame(self.toast, corner_radius=22, fg_color=self.CARD, bg_color=self.toast_mask, border_width=1, border_color=self.EDGE)
             panel.pack(fill='both', expand=True)
             self.toast_panel = panel
             body = ctk.CTkFrame(panel, fg_color='transparent')
-            body.pack(fill='x', padx=14, pady=(11, 0))
+            body.pack(fill='x', padx=16, pady=(13, 0))
             body.grid_columnconfigure(1, weight=1)
-            badge = ctk.CTkFrame(body, width=42, height=42, corner_radius=13, fg_color=self.CARD, border_width=0)
+            badge = ctk.CTkFrame(body, width=48, height=48, corner_radius=14, fg_color=self.CARD, border_width=1, border_color=self.GLOW)
+            self.toast_badge = badge
             badge.grid(row=0, column=0, rowspan=2, padx=(0, 11), sticky='w')
             badge.grid_propagate(False)
             ctk.CTkLabel(badge, text='', image=self.brand_image, width=38, height=38).place(relx=0.5, rely=0.5, anchor='center')
-            self.toast_title = ctk.CTkLabel(body, anchor='w', text_color='#f5f0f9', font=ctk.CTkFont(self.display_font, 13, 'bold'), height=21)
+            self.toast_title = ctk.CTkLabel(body, anchor='w', text_color='#f5f0f9', font=ctk.CTkFont(self.display_font, 14, 'bold'), height=23)
             self.toast_title.grid(row=0, column=1, sticky='sw')
-            self.toast_detail = ctk.CTkLabel(body, anchor='w', justify='left', wraplength=230, text_color=self.MUTED, height=19, font=ctk.CTkFont(self.display_font, 11))
+            self.toast_detail = ctk.CTkLabel(body, anchor='w', justify='left', wraplength=230, text_color='#cbc5df', height=20, font=ctk.CTkFont(self.display_font, 12))
             self.toast_detail.grid(row=1, column=1, sticky='nw')
             self.toast_meta = ctk.CTkLabel(body, text='', height=21, corner_radius=10, fg_color='#302b46', text_color=self.GLOW, font=ctk.CTkFont(self.display_font, 10), width=45)
             self.toast_meta.grid(row=0, column=2, sticky='e', padx=(6, 0))
             self.toast_track = tk.Canvas(panel, height=6, bg=self.CARD, highlightthickness=0, borderwidth=0)
-            self.toast_track.pack(fill='x', padx=20, pady=(7, 12))
+            self.toast_track.pack(fill='x', padx=round(17 * self.toast_detail._get_widget_scaling()), pady=(9, 13))
             self.toast_strip = self.toast_track.create_image(0, 0, anchor='nw')
         continuing = self.toast.winfo_viewable() and self.toast_kind == 'progress'
+        self.toast_badge.configure(border_color=self.blend(self.CARD, color, 0.65))
         if self.toast_job is not None:
             self.after_cancel(self.toast_job)
             self.toast_job = None
@@ -1693,24 +1724,31 @@ class App(ctk.CTk):
         self.toast_kind = kind
         self.toast_color = color
         self.toast_title.configure(text={'progress': 'Steam sign-in', 'success': 'Done', 'error': 'Sign-in error', 'invalid': 'Sign-in incomplete', 'pending': 'Waiting'}[kind], text_color=self.TEXT)
-        self.toast_detail.configure(text=text[:180])
+        if text == LOGIN_PROMPT:
+            self.toast_title.configure(text='Steam sign-in error', text_color=color)
+            self.toast_detail.configure(text='Incorrect details · Steam requested sign-in')
+        else:
+            self.toast_detail.configure(text=text[:180])
         checking = text == 'Checking account…'
-        meta = {'success': '✓', 'invalid': '!', 'error': '!', 'pending': '…', 'progress': '2 / 3' if checking else '1 / 3'}[kind]
+        meta = {'success': 'OK', 'invalid': '!', 'error': '!', 'pending': '…', 'progress': '2 / 3' if checking else '1 / 3'}[kind]
         self.toast_meta.configure(text=meta, text_color=color, fg_color=self.blend(self.CARD, color, 0.13))
         width, x, y = self.toast_position()
         scale = self.toast_detail._get_widget_scaling()
         self.toast_detail.configure(wraplength=max(100, width / scale - 138))
-        self.toast_track.configure(width=width - 40, height=round(4 * scale))
+        track_width = width - 2 * round(17 * scale)
+        self.toast_track.configure(width=track_width, height=round(4 * scale))
         self.toast.update_idletasks()
-        height = max(78, self.toast_panel.winfo_reqheight() + 4)
+        height = max(round(88 * scale), self.toast_panel.winfo_reqheight() + 2)
         self.toast_geometry = (width, height, x, y)
         self.toast_started = time.monotonic()
-        self.toast_entered = self.toast_started - 0.22 if continuing else self.toast_started
+        if not continuing:
+            self.toast_entered = self.toast_started
         self.toast_until = None if kind == 'progress' else self.toast_started + 4.5
         if not continuing:
+            self.toast_pose = None
             self.toast.attributes('-alpha', 0.0)
         self.toast.deiconify()
-        self.prepare_strip(width - 40, round(4 * scale), color)
+        self.prepare_strip(track_width, round(4 * scale), color)
         self.animate_toast()
 
     def prepare_strip(self, width, height, accent):
@@ -1720,7 +1758,7 @@ class App(ctk.CTk):
         ramp = Image.new('RGB', (width * 2, 1))
         for i in range(width * 2):
             wave = (1 - math.cos(2 * math.pi * i / width)) / 2
-            shade = self.blend('#8759f7', accent, wave)
+            shade = self.blend(self.blend('#7453db', accent, 0.15), accent, wave ** 2)
             ramp.putpixel((i, 0), tuple(bytes.fromhex(shade[1:])))
         self.strip_ramp = ramp.resize((width * 2, height))
         mask = Image.new('L', (4 * width, 4 * height))
@@ -1736,7 +1774,7 @@ class App(ctk.CTk):
             return
         opening = min(1.0, (now - self.toast_entered) / 0.22)
         closing = 1.0 if self.toast_until is None else min(1.0, max(0.0, (self.toast_until + 0.25 - now) / 0.25))
-        visible = min(opening, closing)
+        visible = min(1 - (1 - opening) ** 3, closing * closing * (3 - 2 * closing))
         width, height, x, y = self.toast_geometry
         elapsed = now - self.toast_started
         pulse = 0.28 + 0.12 * math.sin(elapsed * 3)
@@ -1746,10 +1784,19 @@ class App(ctk.CTk):
         w, h = self.strip_mask.size
         offset = int(-elapsed * w / 2.2) % w
         frame = Image.new('RGB', (w, h), self.CARD)
-        frame.paste(self.strip_ramp.crop((offset, 0, offset + w, h)), (0, 0), self.strip_mask)
+        fill = w if self.toast_until is None else round(w * max(0.0, (self.toast_until - now) / 4.5))
+        frame.paste(self.blend(self.CARD, self.toast_color, 0.16), (0, 0, w, h), self.strip_mask)
+        if fill:
+            mask = self.strip_mask.crop((0, 0, fill, h))
+            if fill < w and fill >= h:
+                mask.paste(self.strip_mask.crop((w - h, 0, w, h)), (fill - h, 0))
+            frame.paste(self.strip_ramp.crop((offset, 0, offset + fill, h)), (0, 0), mask)
         self.strip_photo.paste(frame)
-        self.toast.wm_geometry(f'{width}x{height}+{x + round((1 - visible) * 22)}+{y}')
-        self.toast.attributes('-alpha', round(0.94 * visible, 3))
+        pose = (width, height, x + round((1 - visible) * 32), y, round(0.97 * visible, 3))
+        if pose != getattr(self, 'toast_pose', None):
+            self.toast.wm_geometry(f'{width}x{height}+{pose[2]}+{y}')
+            self.toast.attributes('-alpha', pose[4])
+            self.toast_pose = pose
         self.toast_job = self.after(16, self.animate_toast)
 
     def release_preparation(self):
@@ -1836,6 +1883,7 @@ class App(ctk.CTk):
         self.set_status('Interface error. Restart the application.', 'error')
 
     def close(self):
+        self.finish_pin()
         self.cancel.set()
         self.validation_cancel.set()
         self.discord_thread.join(timeout=0.25)
