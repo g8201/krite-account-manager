@@ -95,6 +95,24 @@ def check():
         assert right_x + width <= root.winfo_screenwidth()
         assert top_y >= 0
         assert root.toast_detail.winfo_y() + root.toast_detail.winfo_height() <= height
+        assert not hasattr(root, 'glow_slider')
+        assert root.update_button.cget('text') == 'Проверить обновления'
+        root.set_status('Подготавливаю вход…', 'progress')
+        start_knob = root.toast_track.coords('thumb')
+        end = time.monotonic() + .2
+        while time.monotonic() < end:
+            root.update()
+            time.sleep(.01)
+        assert root.toast_track.coords('thumb') != start_knob, 'Notification slider did not animate'
+        with patch('update_client.available_release', return_value=None):
+            root.update_action()
+            deadline = time.monotonic() + 2
+            while root.update_checking and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.01)
+            assert not root.update_checking
+            assert root.status.cget('text') == 'Обновлений нет'
+            assert root.update_button.cget('state') == 'normal'
         root.set_status('Готов к входу')
         from unittest.mock import patch
         from test_app import token

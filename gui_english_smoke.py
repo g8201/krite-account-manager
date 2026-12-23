@@ -26,12 +26,9 @@ def check():
             assert LANGUAGE == 'en'
             assert root.add_button.cget('text') == '+  Add account'
             assert root.enter.cget('text') == 'Sign in with token'
-            assert root.glow_slider.get() == .75
-            root.glow_slider.set(.2)
-            root.set_animation_level(.2)
-            root.update()
-            assert root.animation_target == .2
-            print('English GUI passed: separate language, account list and animated glow slider')
+            assert root.update_button.cget('text') == 'Check for updates'
+            assert not hasattr(root, 'glow_slider')
+            print('English GUI passed: separate language, account list and update button')
         finally:
             if root:
                 root.close()

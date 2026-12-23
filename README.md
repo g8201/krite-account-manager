@@ -1,6 +1,6 @@
 # Krite Account Manager
 
-A Windows 11 account switcher with Russian and English desktop applications. It reads saved Steam account metadata, displays avatars, and prepares sign-in from a token supplied by the user. The purple interface has a glow intensity slider, smooth cards and top-right desktop status notifications.
+A Windows 11 account switcher with Russian and English desktop applications. It reads saved Steam account metadata, displays avatars, and prepares sign-in from a token supplied by the user. The purple interface has smooth cards and top-right desktop status notifications with an animated glowing progress indicator.
 
 ## Install / Установка
 
@@ -8,7 +8,7 @@ Download `krite-account-manager-setup.exe` from [Releases](https://github.com/g8
 
 Скачайте установщик из раздела Releases. Выберите русский или английский язык: ярлык запустит соответствующую версию программы. В папке установки доступны обе языковые версии.
 
-The app checks the latest public GitHub Release on launch, downloads the installer and its SHA-256 checksum, verifies the file, and shows an **Install update** button. Installing requires one click; a network failure leaves the existing version usable. Every push to `main` builds a Windows installer and publishes a new versioned Release through GitHub Actions. Changes made only in chat or on a local computer are not published until committed and pushed.
+The app checks the latest public GitHub Release on launch. A visible **Check for updates** button repeats the check at any time. It downloads the installer and its SHA-256 checksum, verifies the file, and switches the button to **Install update**. Installing requires one click; a network failure leaves the existing version usable. Every push to `main` builds a Windows installer and publishes a new versioned Release through GitHub Actions. Changes made only in chat or on a local computer are not published until committed and pushed.
 
 ## Build
 

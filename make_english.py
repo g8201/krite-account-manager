@@ -82,6 +82,11 @@ TRANSLATIONS = {
     'Установить обновление': 'Install update',
     'Обновить до ': 'Update to ',
     'Доступно обновление ': 'Update available ',
+    'Проверить обновления': 'Check for updates',
+    'Проверяю обновления…': 'Checking for updates…',
+    'Установить ': 'Install ',
+    'Не удалось проверить обновления': 'Could not check for updates',
+    'Обновлений нет': 'Already up to date',
 }
 KEYBOARD_SHORTCUTS = {'ф', 'с', 'м', 'ч'}
 

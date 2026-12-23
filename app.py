@@ -985,8 +985,6 @@ class App(ctk.CTk):
         self.protocol('WM_DELETE_WINDOW', self.close)
         self.busy = False
         self.phase = 0.0
-        self.animation_level = 0.75
-        self.animation_target = 0.75
         self.animation_last = time.perf_counter()
         self.animation_next = self.animation_last
         self.intro_started = None
@@ -1019,7 +1017,9 @@ class App(ctk.CTk):
         self.toast_started = 0.0
         self.toast_until = None
         self.toast_text = None
+        self.toast_kind = None
         self.update_ready = None
+        self.update_checking = False
         self.report_callback_exception = self.gui_error
         families = {str(name).casefold(): str(name) for name in self.tk.call('font', 'families')}
         self.display_font = next((families[name.casefold()] for name in ('Segoe UI Variable Display', 'Inter', 'Segoe UI', 'DejaVu Sans') if name.casefold() in families), 'Segoe UI')
@@ -1048,11 +1048,10 @@ class App(ctk.CTk):
         self.current_account.grid(row=1, column=1, sticky='new', pady=(0, 10))
         self.add_button = ctk.CTkButton(header, text='+  Добавить аккаунт', width=174, height=38, corner_radius=12, fg_color='#76539c', hover_color=self.ACCENT, font=ctk.CTkFont(self.display_font, 12, 'bold'), command=self.toggle_tokenbar)
         self.add_button.grid(row=0, column=2, rowspan=2, padx=(12, 16))
-        self.update_button = ctk.CTkButton(header, text='Установить обновление', width=165, height=38,
+        self.update_button = ctk.CTkButton(header, text='Проверить обновления', width=165, height=38,
                                            corner_radius=12, fg_color='#584078', hover_color=self.ACCENT,
-                                           command=self.install_update)
+                                           command=self.update_action)
         self.update_button.grid(row=0, column=3, rowspan=2, padx=(0, 16))
-        self.update_button.grid_remove()
 
         tools = ctk.CTkFrame(self, height=64, corner_radius=20, fg_color=self.CARD, border_width=1, border_color=self.EDGE)
         self.tools_panel = tools
@@ -1066,15 +1065,6 @@ class App(ctk.CTk):
         self.account_count = ctk.CTkLabel(tools, text='Аккаунты', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 12))
         self.account_count.grid(row=0, column=1, padx=(0, 15))
         ctk.CTkButton(tools, text='Обновить', width=95, height=36, corner_radius=11, fg_color='#382b47', hover_color='#654577', command=lambda: self.refresh_accounts(reload_avatars=True)).grid(row=0, column=2, padx=(0, 14))
-        glow = ctk.CTkFrame(tools, fg_color='#30263e', corner_radius=13, border_width=1, border_color=self.EDGE)
-        glow.grid(row=0, column=3, padx=(0, 14), pady=10)
-        self.glow_panel = glow
-        ctk.CTkLabel(glow, text='Сияние', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 11)).pack(side='left', padx=(11, 5))
-        self.glow_slider = ctk.CTkSlider(glow, from_=0, to=1, width=105, height=18, corner_radius=9,
-                                         button_corner_radius=9, fg_color='#473755', progress_color=self.ACCENT,
-                                         button_color=self.GLOW, button_hover_color='#e1bbff', command=self.set_animation_level)
-        self.glow_slider.pack(side='left', padx=(0, 11))
-        self.glow_slider.set(self.animation_target)
 
         self.account_list = ctk.CTkScrollableFrame(self, fg_color='transparent', scrollbar_button_color='#705182', scrollbar_button_hover_color='#a57bc4')
         self.account_list.grid(row=2, column=0, sticky='nsew', padx=19, pady=(0, 12))
@@ -1116,7 +1106,17 @@ class App(ctk.CTk):
         if sys.platform == 'win32':
             self.after(5000, self.check_updates)
 
-    def check_updates(self):
+    def update_action(self):
+        if self.update_ready is not None:
+            self.install_update()
+        else:
+            self.check_updates(manual=True)
+
+    def check_updates(self, manual=False):
+        if self.update_checking or self.update_ready is not None:
+            return
+        self.update_checking = True
+        self.update_button.configure(state='disabled', text='Проверяю обновления…')
         def worker():
             try:
                 from update_client import available_release, download_verified
@@ -1124,9 +1124,10 @@ class App(ctk.CTk):
                 if release is not None and not self.cancel.is_set():
                     path = download_verified(release)
                     self.messages.put(('update', 0, (release[0], path)))
-            except Exception:
-                # Offline users retain the installed application; try on next launch.
-                pass
+                else:
+                    self.messages.put(('update_check', 0, (manual, None)))
+            except Exception as error:
+                self.messages.put(('update_check', 0, (manual, type(error).__name__)))
         threading.Thread(target=worker, daemon=True).start()
 
     def install_update(self):
@@ -1151,9 +1152,6 @@ class App(ctk.CTk):
             self.token.focus_set()
         else:
             self.token_bar.grid_remove()
-
-    def set_animation_level(self, value):
-        self.animation_target = max(0.0, min(1.0, float(value)))
 
     def clipboard_event(self, event, widget, platform=None):
         action = clipboard_shortcut(event, platform)
@@ -1392,11 +1390,6 @@ class App(ctk.CTk):
                 del self.frame_intervals[0]
         self.phase += dt * 1.1
         easing = 1 - math.exp(-15 * dt)
-        self.animation_level += (self.animation_target - self.animation_level) * easing
-        shimmer = (math.sin(self.phase * 2.2) + 1) * .5 * self.animation_level
-        self.header_panel.configure(border_color=self.blend(self.EDGE, self.ACCENT, .22 * shimmer))
-        self.tools_panel.configure(border_color=self.blend(self.EDGE, self.GLOW, .24 * shimmer))
-        self.glow_panel.configure(border_color=self.blend(self.EDGE, self.GLOW, .65 * shimmer))
         viewport = self.account_list._parent_canvas
         top = viewport.winfo_rooty()
         bottom = top + viewport.winfo_height()
@@ -1412,7 +1405,7 @@ class App(ctk.CTk):
             base_border = self.ACCENT if effect['active'] else self.EDGE
             pulse_color = self.GLOW
             surface = self.blend(self.CARD, self.CARD_HOVER, effect['value'])
-            rim = self.blend(base_border, pulse_color, pulse * .4 * self.animation_level)
+            rim = self.blend(base_border, pulse_color, pulse * .4)
             colors = (
                 self.blend(self.BG, surface, effect['intro']),
                 self.blend(rim, self.GLOW, effect['value']),
@@ -1470,7 +1463,7 @@ class App(ctk.CTk):
             self.toast.withdraw()
             self.toast.overrideredirect(True)
             self.toast.attributes('-topmost', True)
-            panel = ctk.CTkFrame(self.toast, corner_radius=14, fg_color=self.CARD,
+            panel = ctk.CTkFrame(self.toast, corner_radius=20, fg_color=self.CARD,
                                  border_width=1, border_color=self.EDGE)
             panel.pack(fill='both', expand=True)
             self.toast_panel = panel
@@ -1480,10 +1473,20 @@ class App(ctk.CTk):
             self.toast_detail = ctk.CTkLabel(panel, anchor='w', justify='left', wraplength=320,
                                              text_color=self.MUTED,
                                              font=ctk.CTkFont(self.display_font, 11))
-            self.toast_detail.pack(fill='x', padx=17, pady=(1, 11))
+            self.toast_detail.pack(fill='x', padx=17, pady=(1, 3))
+            self.toast_track = tk.Canvas(panel, width=300, height=19, bg=self.CARD,
+                                         highlightthickness=0, borderwidth=0)
+            self.toast_track.pack(fill='x', padx=19, pady=(0, 11))
+            self.toast_track.create_line(10, 9, 290, 9, fill='#4b3b58', width=6,
+                                         capstyle='round', tags='track')
+            self.toast_track.create_line(10, 9, 10, 9, fill=color, width=6,
+                                         capstyle='round', tags='fill')
+            self.toast_track.create_oval(2, 1, 18, 17, fill=color, outline='', tags='thumb')
         if self.toast_text == (text, kind) and self.toast.winfo_viewable():
             return
         self.toast_text = (text, kind)
+        self.toast_kind = kind
+        self.toast_color = color
         self.toast_title.configure(text={'progress': 'Вход в Steam', 'success': 'Готово',
                                          'error': 'Ошибка входа', 'invalid': 'Вход не завершён',
                                          'pending': 'Ожидание'}[kind], text_color=color)
@@ -1491,6 +1494,7 @@ class App(ctk.CTk):
         self.toast_panel.configure(border_color=self.blend(self.EDGE, color, .5))
         width, x, y = self.toast_position()
         self.toast_detail.configure(wraplength=(width - 34) / self.toast_detail._get_widget_scaling())
+        self.toast_track.configure(width=width - 38)
         self.toast.update_idletasks()
         height = max(78, self.toast_panel.winfo_reqheight() + 4)
         self.toast_geometry = (width, height, x, y)
@@ -1514,6 +1518,21 @@ class App(ctk.CTk):
         closing = 1.0 if self.toast_until is None else min(1.0, max(0.0, (self.toast_until + .25 - now) / .25))
         visible = min(opening, closing)
         width, height, x, y = self.toast_geometry
+        progress = ((math.sin((now - self.toast_started) * 5.3) + 1) * .5
+                    if self.toast_kind == 'progress' else
+                    min(1.0, (now - self.toast_started) / .4)
+                    if self.toast_kind == 'success' else .12)
+        pulse = (math.sin(now * 8) + 1) * .5
+        glow = self.blend(self.EDGE, self.toast_color, .42 + .48 * pulse)
+        self.toast_panel.configure(border_color=glow)
+        track = self.toast_track
+        end = width - 58
+        knob = 10 + max(0, end - 10) * progress
+        track.coords('track', 10, 9, end, 9)
+        track.coords('fill', 10, 9, knob, 9)
+        track.coords('thumb', knob - 8, 1, knob + 8, 17)
+        track.itemconfigure('fill', fill=self.blend('#604d73', self.toast_color, .6 + .4 * pulse))
+        track.itemconfigure('thumb', fill=self.blend(self.toast_color, '#ffffff', .16 * pulse))
         self.toast.wm_geometry(f'{width}x{height}+{x + round((1 - visible) * 22)}+{y}')
         self.toast.attributes('-alpha', round(.94 * visible, 3))
         self.toast_job = self.after(16, self.animate_toast)
@@ -1536,11 +1555,19 @@ class App(ctk.CTk):
                     continue
                 if stage == 'update':
                     version, path = payload
+                    self.update_checking = False
                     self.update_ready = path
-                    self.update_button.configure(text=f'Обновить до {version}')
-                    self.update_button.grid()
+                    self.update_button.configure(text=f'Установить {version}', state='normal')
                     if not self.busy:
                         self.set_status(f'Доступно обновление {version}', 'pending')
+                    continue
+                if stage == 'update_check':
+                    self.update_checking = False
+                    self.update_button.configure(text='Проверить обновления', state='normal')
+                    manual, error = payload
+                    if manual:
+                        self.set_status('Не удалось проверить обновления' if error else 'Обновлений нет',
+                                        'error' if error else 'success')
                     continue
                 if identifier != self.ticket:
                     continue
