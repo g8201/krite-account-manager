@@ -120,7 +120,7 @@ def check():
         root.set_status('Готов к входу')
         from unittest.mock import patch
         from test_app import token
-        for confirmed, expected in ((True, 'Успешно'), (False, 'Steam не подтвердил вход')):
+        for confirmed, expected in ((True, 'Успешно'), (False, 'Аккаунт невалид · вход не завершён')):
             root.token.delete(0, 'end')
             root.token.insert(0, token())
             with patch('app.install_token', return_value={'steam_id': '76561198000000000', 'previous_pid': 0}), patch('app.wait_for_login', return_value=confirmed):

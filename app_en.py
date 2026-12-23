@@ -31,7 +31,7 @@ try:
 except ImportError:
     VERSION = '1.0.0'
 LANGUAGE = 'en'
-FAILED_LOGIN = 'Sign-in unconfirmed · check the Steam window'
+FAILED_LOGIN = 'Account invalid · sign-in incomplete'
 
 def clipboard_shortcut(event, platform=None):
     if not getattr(event, 'state', 0) & 4:
@@ -700,7 +700,7 @@ class Accounts:
                             warning = 'Invisible status not applied: Steam settings unavailable'
                     winreg.SetValueEx(key, 'AutoLoginUser', 0, winreg.REG_SZ, login)
                     winreg.SetValueEx(key, 'RememberPassword', 0, winreg.REG_DWORD, 1)
-                    process = subprocess.Popen([str(executable)], cwd=self.root)
+                    subprocess.Popen([str(executable)], cwd=self.root)
                 elif registry['AutoLoginUser'] is not None and registry['AutoLoginUser'][0] == login:
                     winreg.SetValueEx(key, 'AutoLoginUser', 0, winreg.REG_SZ, '')
                     winreg.SetValueEx(key, 'RememberPassword', 0, winreg.REG_DWORD, 0)
@@ -719,20 +719,7 @@ class Accounts:
                     else:
                         winreg.SetValueEx(key, name, 0, value[1], value[0])
                 raise
-        return {'backup': str(backup), 'steam_id': sid, 'previous_pid': previous_pid, 'warning': warning, 'client': None if remove else process}
-
-def client_failure_status(process):
-    if process is None:
-        return FAILED_LOGIN
-    try:
-        code = process.poll()
-        if code is not None:
-            tasks = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq steam.exe', '/FO', 'CSV', '/NH'], capture_output=True, creationflags=134217728, check=True, timeout=3)
-            if b'"steam.exe"' not in tasks.stdout.lower():
-                return f'Steam exited · code {code}'
-        return 'Steam running · sign-in unconfirmed'
-    except (OSError, subprocess.SubprocessError):
-        return FAILED_LOGIN
+        return {'backup': str(backup), 'steam_id': sid, 'previous_pid': previous_pid, 'warning': warning}
 
 def discord_activity(client_id, image_key='krite_icon', pid=None):
     if not re.fullmatch('\\d{15,22}', str(client_id)):
@@ -1317,7 +1304,7 @@ class App(ctk.CTk):
             except Exception:
                 confirmed = False
             if not validation_cancel.is_set():
-                status = 'Success · account active in Steam' if confirmed else client_failure_status(result.get('client'))
+                status = 'Success · account active in Steam' if confirmed else FAILED_LOGIN
                 if confirmed and result.get('warning'):
                     status += ' · ' + result['warning']
                 self.messages.put(('result', ticket, (sid, 'success' if confirmed else 'invalid', status)))

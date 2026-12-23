@@ -1,28 +1,28 @@
-import subprocess
+import queue
+import threading
 import unittest
 from unittest.mock import Mock, patch
 import app
 
 
 class ClientStart(unittest.TestCase):
-    def test_running_client(self):
-        process = Mock()
-        process.poll.return_value = None
-        with patch.object(subprocess, 'run') as tasks:
-            self.assertIn('запущен', app.client_failure_status(process))
+    def run_card(self, confirmed):
+        ui = Mock(ticket=0, validation_cancel=threading.Event(), messages=queue.Queue())
+        ui.accounts.change.return_value = {'previous_pid': 123}
+        with patch.object(app, 'wait_for_login', return_value=confirmed) as wait, \
+             patch.object(app.subprocess, 'run') as tasks, \
+             patch.object(app.os, 'startfile', create=True) as restart:
+            app.App.launch_operation(ui, 'sample')
+            self.assertEqual(ui.messages.get(timeout=2), ('prepared', 1, ('sample', False, False)))
+            result = ui.messages.get(timeout=2)
+            ui.accounts.change.assert_called_once_with('sample', False)
+            wait.assert_called_once_with('sample', 123, ui.validation_cancel, timeout=12)
             tasks.assert_not_called()
+            restart.assert_not_called()
+            return result
 
-    def test_exit_and_handoff_without_restart(self):
-        process = Mock()
-        process.poll.return_value = 7
-        with patch.object(subprocess, 'run') as tasks, patch.object(app.os, 'startfile', create=True) as launch:
-            tasks.return_value.stdout = b''
-            self.assertEqual(app.client_failure_status(process), 'Steam завершился · код 7')
-            tasks.return_value.stdout = b'"Steam.exe","21"'
-            self.assertIn('запущен', app.client_failure_status(process))
-            launch.assert_not_called()
+    def test_unconfirmed(self):
+        self.assertEqual(self.run_card(False), ('result', 1, ('sample', 'invalid', app.FAILED_LOGIN)))
 
-    def test_tasklist_failure(self):
-        with patch.object(subprocess, 'run', side_effect=subprocess.TimeoutExpired('tasklist', 3)):
-            self.assertEqual(app.client_failure_status(Mock()), app.FAILED_LOGIN)
-        self.assertEqual(app.client_failure_status(None), app.FAILED_LOGIN)
+    def test_confirmed(self):
+        self.assertEqual(self.run_card(True)[2][1], 'success')
