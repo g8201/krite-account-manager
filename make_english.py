@@ -3,6 +3,8 @@ import ast
 from pathlib import Path
 
 TRANSLATIONS = {
+    'Успешный вход в аккаунт «': 'Signed in to «',
+    'Успешный вход в аккаунт': 'Signed in to Steam',
     'Steam не подтвердил вход · время ожидания истекло': 'Steam sign-in confirmation timed out',
     'Вход не подтверждён · проверьте окно Steam': 'Sign-in unconfirmed · check the Steam window',
     'Неверные данные аккаунта · вход не завершён': 'Incorrect account details · sign-in incomplete',

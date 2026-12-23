@@ -1051,6 +1051,85 @@ def pin_image(filled):
     return ctk.CTkImage(light_image=image, dark_image=image, size=(19, 19))
 
 
+class AccountList(ctk.CTkScrollableFrame):
+    """Apply at most one scroll position per animation tick."""
+    def __init__(self, owner, **kwargs):
+        super().__init__(owner, **kwargs)
+        self.target = None
+        self.drag_offset = None
+        self.direct = False
+        self._parent_canvas.configure(yscrollincrement=1)
+        # CustomTkinter 5.2.2 recenters the thumb on each drag event and
+        # forces a full redraw. Keep its rendering, but batch its pointer input.
+        track = self._scrollbar._canvas
+        track.tag_unbind('border_parts', '<Button-1>')
+        track.bind('<Button-1>', self.press)
+        track.bind('<B1-Motion>', self.drag)
+        track.bind('<ButtonRelease-1>', self.release)
+        track.bind('<MouseWheel>', self.wheel)
+
+    def _mouse_wheel_all(self, event):
+        if self.check_if_master_is_canvas(event.widget):
+            return self.wheel(event)
+
+    def wheel(self, event):
+        if not event.delta or self.drag_offset is not None:
+            return 'break'
+        top, bottom = self._parent_canvas.yview()
+        if bottom - top >= 1:
+            return 'break'
+        offset = top if self.target is None else self.target
+        pixels = event.delta / 120 * 68 * self._scrollbar._get_widget_scaling()
+        self.target = min(1 - (bottom - top), max(0., offset - pixels / max(1, self.winfo_height())))
+        self.direct = False
+        return 'break'
+
+    def thumb_metrics(self):
+        bar = self._scrollbar
+        pad = bar._apply_widget_scaling(bar._border_spacing)
+        length = max(1, bar._canvas.winfo_height() - 2*pad)
+        start, end = bar._get_scrollbar_values_for_minimum_pixel_size()
+        return pad, length, start, end
+
+    def press(self, event):
+        pad, length, start, end = self.thumb_metrics()
+        pos = (event.y - pad) / length
+        self.drag_offset = pos - start if start <= pos <= end else (end - start) / 2
+        self.drag(event)
+
+    def drag(self, event):
+        if self.drag_offset is None:
+            return
+        pad, length, start, end = self.thumb_metrics()
+        travel = max(.0001, 1 - (end - start))
+        ratio = ((event.y - pad) / length - self.drag_offset) / travel
+        top, bottom = self._parent_canvas.yview()
+        self.target = max(0., min(1., ratio)) * (1 - (bottom - top))
+        self.direct = True
+
+    def release(self, event):
+        self.drag(event)
+        self.drag_offset = None
+
+    def reset_scroll(self):
+        self.target = self.drag_offset = None
+        self.direct = False
+
+    def step(self, dt):
+        if self.target is None:
+            return self.drag_offset is not None
+        top, bottom = self._parent_canvas.yview()
+        goal = min(self.target, max(0., 1 - (bottom - top)))
+        distance = goal - top
+        if self.direct or abs(distance) * self.winfo_height() <= 2:
+            offset = goal
+            self.target = None
+        else:
+            offset = top + distance * (1 - math.exp(-26 * max(.012, dt)))
+        self._parent_canvas.yview_moveto(offset)
+        return True
+
+
 class App(ctk.CTk):
     BG = '#100e1b'
     CARD = '#1b192b'
@@ -1061,8 +1140,6 @@ class App(ctk.CTk):
     GLOW = '#bb9aff'
     TEXT = '#f6f5ff'
     MUTED = '#b1aec8'
-    WINDOW_OPACITY = .99
-    INTRO_DURATION = .28
 
     def __init__(self):
         # Tk font/image cycles must be finalized on the Tk thread, never by
@@ -1086,8 +1163,6 @@ class App(ctk.CTk):
         self.phase = 0.0
         self.animation_last = time.perf_counter()
         self.animation_next = self.animation_last
-        self.intro_started = None
-        self.window_opacity = None
         self.frame_intervals = []
         self.messages = queue.Queue()
         self.cancel = threading.Event()
@@ -1103,7 +1178,7 @@ class App(ctk.CTk):
         self.account_signature = None
         self.pinned_only = False
         self.pin_motion = None
-        self.pin_timer = None
+        self.motion_timer = None
         self.pin_icons = (pin_image(False), pin_image(True))
         self.accounts = None
         self.avatar_images = {}
@@ -1122,6 +1197,7 @@ class App(ctk.CTk):
         self.toast_until = None
         self.toast_text = None
         self.toast_kind = None
+        self.toast_sid = None
         self.update_ready = None
         self.update_checking = False
         self.update_downloading = False
@@ -1181,7 +1257,7 @@ class App(ctk.CTk):
                                         hover_color='#463961', text_color='#d5cced',
                                         command=self.filter_pins)
         self.pin_filter.grid(row=0, column=2, sticky='w', padx=(14, 0))
-        self.account_list = ctk.CTkScrollableFrame(self, fg_color='transparent', scrollbar_button_color='#403853', scrollbar_button_hover_color='#a57bc4')
+        self.account_list = AccountList(self, fg_color='transparent', scrollbar_button_color='#403853', scrollbar_button_hover_color='#a57bc4')
         self.account_list.grid(row=2, column=0, sticky='nsew', padx=(20, 13), pady=(0, 10))
 
         self.token_bar = ctk.CTkFrame(self, corner_radius=17, fg_color=self.CARD, border_width=1, border_color=self.EDGE)
@@ -1217,14 +1293,6 @@ class App(ctk.CTk):
         self.bind('<Configure>', self.on_resize, add='+')
         self.refresh_accounts()
         self.accounts_refresh_job = self.after(4000, self.refresh_loop)
-        if sys.platform == 'win32':
-            try:
-                self.attributes('-alpha', .72)
-            except tk.TclError:
-                pass
-            else:
-                self.intro_started = time.perf_counter()
-                self.window_opacity = .72
         self.animate()
         self.poll()
         self.gc_job = self.after(2000, self.collect_ui_cycles)
@@ -1282,7 +1350,7 @@ class App(ctk.CTk):
             self.close()
 
     def collect_ui_cycles(self):
-        if self.pin_motion is not None:
+        if self.pin_motion is not None or self.account_list.target is not None or self.account_list.drag_offset is not None:
             self.gc_job = self.after(500, self.collect_ui_cycles)
             return
         gc.collect()
@@ -1336,7 +1404,7 @@ class App(ctk.CTk):
             self.status.configure(wraplength=max(1, int(width) - 4))
 
     def refresh_loop(self):
-        if self.pin_motion is not None:
+        if self.pin_motion is not None or self.account_list.target is not None or self.account_list.drag_offset is not None:
             self.accounts_refresh_job = self.after(500, self.refresh_loop)
             return
         self.refresh_accounts()
@@ -1360,10 +1428,11 @@ class App(ctk.CTk):
                 self.render_accounts(active)
             else:
                 self.account_signature = signature
+                effects = {fx['sid']: fx for fx in self.card_effects}
                 for row in self.account_rows:
                     sid = row['steam_id']
                     labels = self.account_labels.get(sid)
-                    effect = next((item for item in self.card_effects if item['sid'] == sid), None)
+                    effect = effects.get(sid)
                     if labels is None or effect is None:
                         continue
                     name = ' '.join(str(row.get('name') or row.get('login') or sid).split())
@@ -1417,6 +1486,7 @@ class App(ctk.CTk):
 
     def move_pin(self, sid, pinned):
         # Reuse actual widgets, including images and event handlers, during reordering.
+        self.account_list.reset_scroll()
         tile = self.tiles[sid]
         if self.pinned_only and not pinned:
             tile.destroy()
@@ -1447,22 +1517,25 @@ class App(ctk.CTk):
         if not moves and scroll == goal:
             self.finish_pin()
             return
-        if sys.platform == 'win32' and self.pin_timer is None:
-            try:
-                timer = ctypes.WinDLL('winmm')
-                if timer.timeBeginPeriod(1) == 0:
-                    self.pin_timer = timer
-            except (OSError, AttributeError):
-                pass
+        self.begin_motion()
         distance = max((abs(end - start) for _, start, end in moves), default=0)
         duration = min(.52, .31 + .0003 * distance)
         self.pin_motion = (time.perf_counter(), moves, scroll, goal, duration, scale)
 
+    def begin_motion(self):
+        if sys.platform == 'win32' and self.motion_timer is None:
+            try:
+                timer = ctypes.WinDLL('winmm')
+                if timer.timeBeginPeriod(1) == 0:
+                    self.motion_timer = timer
+            except (OSError, AttributeError):
+                pass
+
     def finish_pin(self):
         self.pin_motion = None
-        if self.pin_timer is not None:
-            self.pin_timer.timeEndPeriod(1)
-            self.pin_timer = None
+        if self.motion_timer is not None:
+            self.motion_timer.timeEndPeriod(1)
+            self.motion_timer = None
 
     def animate_pin(self, now):
         start, moves, scroll, goal, duration, scale = self.pin_motion
@@ -1484,6 +1557,7 @@ class App(ctk.CTk):
             return
         active = active if active is not None else (self.account_signature[1] if self.account_signature else 0)
         self.finish_pin()
+        self.account_list.reset_scroll()
         for widget in self.account_list.winfo_children():
             widget.destroy()
         self.avatar_labels = {}
@@ -1611,13 +1685,11 @@ class App(ctk.CTk):
                     kind = 'invalid' if confirmed == LOGIN_REJECTED else 'pending'
                     self.messages.put(('result', ticket, (sid, kind, confirmed)))
                     return
-                status = 'Успешно · аккаунт активен в Steam' if confirmed else FAILED_LOGIN
+                status = (result.get('warning') or '') if confirmed else FAILED_LOGIN
                 if not confirmed and result.get('client') is not None:
                     code = result['client'].poll()
                     status = ('Steam запущен · вход не подтверждён' if code is None else
                               f'Процесс запуска Steam завершён · код {code}')
-                if confirmed and result.get('warning'):
-                    status += ' · ' + result['warning']
                 self.messages.put(('result', ticket, (sid, 'success' if confirmed else 'pending', status)))
         threading.Thread(target=worker, daemon=False).start()
 
@@ -1653,14 +1725,6 @@ class App(ctk.CTk):
         elapsed = now - self.animation_last
         dt = max(0, min(.1, elapsed))
         self.animation_last = now
-        if self.intro_started is not None:
-            progress = min(1.0, (now - self.intro_started) / self.INTRO_DURATION)
-            opacity = round(.72 + (self.WINDOW_OPACITY - .72) * (1 - (1 - progress) ** 3), 3)
-            if opacity != self.window_opacity:
-                self.attributes('-alpha', opacity)
-                self.window_opacity = opacity
-            if progress == 1.0:
-                self.intro_started = None
         if elapsed > 0:
             self.frame_intervals.append(elapsed)
             if len(self.frame_intervals) > 240:
@@ -1672,7 +1736,11 @@ class App(ctk.CTk):
         bottom = top + viewport.winfo_height()
         if self.pin_motion is not None:
             self.animate_pin(now)
-        moving = self.pin_motion is not None
+        moving = self.pin_motion is not None or self.account_list.step(dt)
+        if moving:
+            self.begin_motion()
+        elif self.motion_timer is not None:
+            self.finish_pin()
         hovered = None if moving else self.hovered_tile()
         for effect in (() if moving else self.card_effects):
             tile = effect['frame']
@@ -1737,7 +1805,14 @@ class App(ctk.CTk):
         frame.paste(self.wave.crop((offset, 0, offset+w, h)), (0, 0), self.wave_mask)
         self.wave_photo.paste(frame)
 
-    def set_status(self, text, kind='neutral'):
+    def set_status(self, text, kind='neutral', account_sid=None):
+        nickname = None
+        if kind == 'success' and account_sid:
+            row = next((item for item in self.account_rows if item['steam_id'] == account_sid), {})
+            nickname = ' '.join((row.get('name') or account_sid).split())[:48] or account_sid
+            warning = ' · ' + text if text else ''
+            text = f'Успешный вход в аккаунт «{nickname}»' + warning
+        self.toast_sid = account_sid if nickname else None
         colors = {'neutral': '#ccb4e6', 'progress': '#d4afff', 'success': '#9ce9bd', 'error': '#ff9bb2', 'invalid': '#ff9bb2', 'pending': '#dfc291'}
         color = colors[kind]
         self.status_kind = kind
@@ -1749,7 +1824,7 @@ class App(ctk.CTk):
         self.status_panel.configure(border_color=self.blend(self.EDGE, color, .4))
         if kind in ('progress', 'success', 'error', 'invalid', 'pending'):
             try:
-                self.show_toast(text, kind, color)
+                self.show_toast(text, kind, color, nickname)
             except tk.TclError:
                 # A window manager failure must not stop the main status queue.
                 if self.toast_job:
@@ -1776,7 +1851,7 @@ class App(ctk.CTk):
         width = min(round(372 * scale), max(round(280 * scale), right - left - 32))
         return width, max(left + 16, right - width - 18), top + 18
 
-    def show_toast(self, text, kind, color):
+    def show_toast(self, text, kind, color, nickname=None):
         if self.toast is None:
             self.toast_mask = '#010203'
             self.toast = tk.Toplevel(self, bg=self.toast_mask)
@@ -1797,7 +1872,8 @@ class App(ctk.CTk):
             self.toast_badge = badge
             badge.grid(row=0, column=0, rowspan=2, padx=(0, 11), sticky='w')
             badge.grid_propagate(False)
-            ctk.CTkLabel(badge, text='', image=self.brand_image, width=38, height=38).place(relx=.5, rely=.5, anchor='center')
+            self.toast_avatar = ctk.CTkLabel(badge, text='', image=self.brand_image, width=42, height=42)
+            self.toast_avatar.place(relx=.5, rely=.5, anchor='center')
             self.toast_title = ctk.CTkLabel(body, anchor='w', text_color='#f5f0f9',
                                             font=ctk.CTkFont(self.display_font, 14, 'bold'), height=23)
             self.toast_title.grid(row=0, column=1, sticky='sw')
@@ -1824,7 +1900,14 @@ class App(ctk.CTk):
                                          'pending': 'Ожидание'}[kind], text_color=self.TEXT)
         if text in (LOGIN_PROMPT, FAILED_LOGIN):
             self.toast_title.configure(text='Вход в Steam')
-        self.toast_detail.configure(text=text[:180])
+        self.toast_avatar.configure(image=self.avatar_images.get(self.toast_sid, self.brand_image))
+        if nickname:
+            self.toast_title.configure(text='Успешный вход в аккаунт')
+            self.toast_detail.configure(text=nickname)
+            if self.toast_sid not in self.avatar_images:
+                self.request_avatar(self.toast_sid)
+        else:
+            self.toast_detail.configure(text=text[:180])
         checking = text == 'Проверяю аккаунт…'
         meta = {'success': 'OK', 'invalid': '!', 'error': '!', 'pending': '…',
                 'progress': '2 / 3' if checking else '1 / 3'}[kind]
@@ -1868,6 +1951,7 @@ class App(ctk.CTk):
             self.toast.withdraw()
             self.toast_job = None
             self.toast_text = None
+            self.toast_sid = None
             return
         opening = min(1.0, (now - self.toast_entered) / .22)
         closing = 1.0 if self.toast_until is None else min(1.0, max(0.0, (self.toast_until + .25 - now) / .25))
@@ -1908,6 +1992,8 @@ class App(ctk.CTk):
                     self.avatar_pending.discard(identifier)
                     if payload is not None:
                         self.avatar_images[identifier] = ctk.CTkImage(light_image=payload, dark_image=payload, size=(42, 42))
+                        if identifier == self.toast_sid and self.toast is not None and self.toast_text:
+                            self.toast_avatar.configure(image=self.avatar_images[identifier])
                         label = self.avatar_labels.get(identifier)
                         if label is not None and label.winfo_exists():
                             label.configure(image=self.avatar_images[identifier], text='', corner_radius=0, fg_color='transparent')
@@ -1960,7 +2046,7 @@ class App(ctk.CTk):
                     self.opening_sid = None
                     sid, kind, text = payload
                     self.release_preparation()
-                    self.set_status(text, kind)
+                    self.set_status(text, kind, sid if kind == 'success' else None)
                     if self.accounts is not None and sid is not None:
                         try:
                             self.accounts.mark_result(sid, kind)

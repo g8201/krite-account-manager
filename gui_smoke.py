@@ -181,7 +181,7 @@ def check():
         root.set_status('Готов к входу')
         from unittest.mock import patch
         from test_app import token
-        for confirmed, expected in ((True, 'Успешно'), (False, 'Steam не подтвердил вход')):
+        for confirmed, expected in ((True, 'Успешный вход'), (False, 'Steam не подтвердил вход')):
             root.token.delete(0, 'end')
             root.token.insert(0, token())
             with patch('app.install_token', return_value={'steam_id': '76561198000000000', 'previous_pid': 0}), patch('app.wait_for_login', return_value=confirmed):
@@ -192,8 +192,13 @@ def check():
                     time.sleep(.02)
                 assert not root.busy
                 assert expected in root.status.cget('text'), root.status.cget('text')
-                assert root.toast_detail.cget('text') == root.status.cget('text')[:180]
-                assert root.toast_title.cget('text') == ('Готово' if confirmed else 'Вход в Steam')
+                if confirmed:
+                    assert root.toast_detail.cget('text') == 'Первый'
+                    assert root.toast_avatar.cget('image') is root.avatar_images[A]
+                else:
+                    assert root.toast_detail.cget('text') == root.status.cget('text')[:180]
+                    assert root.toast_avatar.cget('image') is root.brand_image
+                assert root.toast_title.cget('text') == ('Успешный вход в аккаунт' if confirmed else 'Вход в Steam')
                 assert root.enter.cget('state') == 'normal'
                 if not confirmed:
                     assert store.load()['accounts'][A]['result'] == 'pending'
@@ -229,7 +234,7 @@ def check():
             watch.return_value.rejected.return_value = False
             root.account_action(A)
             pump(lambda: root.opening_sid is None)
-            assert root.status_kind == 'success' and root.toast_title.cget('text') == 'Готово'
+            assert root.status_kind == 'success' and root.toast_title.cget('text') == 'Успешный вход в аккаунт'
             assert store.load()['accounts'][A]['result'] == 'success'
             assert all(call.args[1] not in ('invalid', 'error') for call in statuses.call_args_list if len(call.args) > 1)
         def waiting(sid, previous, cancel, timeout=12):
@@ -255,7 +260,12 @@ def check():
             assert root.ticket == ticket_before_repeat, 'Repeated click restarted Steam during sign-in'
             old_ticket = root.ticket
             root.account_action(B)
-            pump(lambda: not root.busy and 'Успешно' in root.status.cget('text'))
+            pump(lambda: not root.busy and 'Успешный вход' in root.status.cget('text'))
+            assert root.toast_detail.cget('text') == 'Второй'
+            assert root.toast_avatar.cget('image') is root.avatar_images[B]
+            root.messages.put(('avatar', A, decode_avatar(picture())))
+            pump(lambda: root.messages.empty())
+            assert root.toast_avatar.cget('image') is root.avatar_images[B]
             assert checks[0][1].is_set(), 'Previous validation was not cancelled'
             assert root.ticket > old_ticket
             root.messages.put(('result', old_ticket, (A, 'invalid', 'STALE RESULT')))
@@ -284,12 +294,12 @@ def check():
             root.account_action(B)
             assert root.next_request == (B, False)
             gate.set()
-            pump(lambda: changes == [A, B] and not root.busy and 'Успешно' in root.status.cget('text'))
+            pump(lambda: changes == [A, B] and not root.busy and 'Успешный вход' in root.status.cget('text'))
             assert peak[0] == 1, 'Concurrent Steam configuration writes'
         with patch('app.wait_for_login', return_value=True):
             root.account_action(B)
             deadline = time.monotonic() + 3
-            while (root.busy or 'Успешно' not in root.status.cget('text')) and time.monotonic() < deadline:
+            while (root.busy or 'Успешный вход' not in root.status.cget('text')) and time.monotonic() < deadline:
                 root.update()
                 time.sleep(.02)
             assert not root.busy
@@ -375,6 +385,9 @@ def check():
         root.update()
         assert root.hovered_tile() is None
         cards = dict(root.tiles)
+        from test_display import check_scroll
+        check_scroll(root)
+        assert cards == root.tiles
         bottom = list(root.tiles)[-1]
         for _ in range(2):
             ticks = []

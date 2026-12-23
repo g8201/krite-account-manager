@@ -17,6 +17,39 @@ class DisplayScaleTests(unittest.TestCase):
         subprocess.run([sys.executable, __file__], check=True, timeout=30)
 
 
+def check_scroll(root):
+    view = root.account_list
+    canvas = view._parent_canvas
+    def run(ms):
+        root.after(ms, root.quit)
+        root.mainloop()
+    canvas.yview_moveto(0)
+    root.update()
+    assert canvas.yview()[1] < 1
+    tile = next(iter(root.tiles.values()))
+    tile.event_generate('<MouseWheel>', delta=-120)
+    assert view.target is not None
+    run(350)
+    assert 0 < canvas.yview()[0] < 1 and view.target is None
+    bar = view._scrollbar._canvas
+    pad, length, start, end = view.thumb_metrics()
+    y = round(pad + (start + (end-start)*.25)*length)
+    baseline = canvas.yview()[0]
+    bar.event_generate('<ButtonPress-1>', x=5, y=y)
+    run(60)
+    assert abs(canvas.yview()[0] - baseline) < .008
+    for pos in range(y, bar.winfo_height(), 3):
+        bar.event_generate('<B1-Motion>', x=5, y=pos)
+    bar.event_generate('<ButtonRelease-1>', x=5, y=bar.winfo_height())
+    run(100)
+    assert canvas.yview()[1] > .999 and view.drag_offset is None
+    for _ in range(60):
+        bar.event_generate('<MouseWheel>', delta=120)
+    run(450)
+    assert canvas.yview()[0] == 0 and view.target is None
+    print('Wheel, thumb offset, rapid drag and edge clamping passed', flush=True)
+
+
 def measure_pin():
     from pathlib import Path
     from tempfile import TemporaryDirectory
@@ -27,7 +60,7 @@ def measure_pin():
          patch.object(app, 'active_session', return_value=(0, 0)), patch.object(app, 'steam_root', return_value=Path(tmp)):
         store = app.Accounts(tmp, Path(tmp) / 'state.json')
         rows = {}
-        for i in range(8):
+        for i in range(32):
             sid = str(76561198000000000 + i)
             rows[sid] = dict(steam_id=sid, name=f'Demo {i}', login=f'user_{i}')
         store.save(dict(accounts=rows, removed=[]))
@@ -38,6 +71,9 @@ def measure_pin():
         try:
             root.after(550, root.quit)
             root.mainloop()
+            root.geometry('900x600')
+            root.update()
+            check_scroll(root)
             old = dict(root.tiles)
             status = root.status.cget('text')
             for _ in range(2):
@@ -55,7 +91,14 @@ def measure_pin():
                 print('Krite pin timing: %.1f Hz, max gap %.1f ms' % (
                     (len(times)-1)/(times[-1]-times[0]),
                     max(b-a for a,b in zip(times,times[1:]))*1000), flush=True)
+            avatar = app.ctk.CTkImage(light_image=app.Image.new('RGB', (42, 42), '#289fc8'), size=(42,42))
+            root.avatar_images[sid] = avatar
+            root.set_status('', 'success', sid)
+            root.update()
+            assert root.toast_detail.cget('text') == 'Demo 31'
+            assert root.toast_avatar.cget('image') is avatar
             root.set_status(app.LOGIN_PROMPT, 'pending')
+            assert root.toast_avatar.cget('image') is root.brand_image
             root.after(350, root.quit)
             root.mainloop()
             assert root.toast.winfo_viewable() and root.toast_title.cget('text') == 'Вход в Steam'
