@@ -35,3 +35,19 @@ class Updates(unittest.TestCase):
         for url in ('http://github.com/file', 'https://example.com/file'):
             with self.assertRaises(ValueError):
                 update_client.read_url(url, 100)
+
+    def test_background_install_is_independent(self):
+        import app
+        import os
+        from unittest.mock import Mock
+        ui = Mock(busy=False, opening_sid=None, update_ready=Path(__file__).absolute())
+        with patch.dict(os.environ, {'_PYI_APPLICATION_HOME_DIR': 'stale'}), patch.object(app.subprocess, 'Popen') as launch:
+            app.App.install_update(ui)
+        args = launch.call_args.args[0]
+        self.assertIn('/VERYSILENT', args)
+        self.assertIn('/KRITEUPDATE', args)
+        self.assertIn('/NORESTART', args)
+        env = launch.call_args.kwargs['env']
+        self.assertNotIn('_PYI_APPLICATION_HOME_DIR', env)
+        self.assertEqual(env['PYINSTALLER_RESET_ENVIRONMENT'], '1')
+        ui.close.assert_called_once()

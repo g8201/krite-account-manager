@@ -3,6 +3,10 @@ import ast
 from pathlib import Path
 
 TRANSLATIONS = {
+    'Удалить аккаунт?': 'Remove account?',
+    'Steam закроется. Аккаунт исчезнет из списков\nKrite и Steam на этом компьютере.': 'Steam will close. This account will be removed\nfrom Krite and Steam on this computer.',
+    'Дождитесь завершения входа': 'Wait for sign-in to finish',
+    'Устанавливаю обновление…': 'Installing update…',
     'Ошибка проверки Steam · ': 'Steam check error · ',
     'Steam запущен · вход не подтверждён': 'Steam running · sign-in unconfirmed',
     'Процесс запуска Steam завершён · код ': 'Steam launcher exited · code ',

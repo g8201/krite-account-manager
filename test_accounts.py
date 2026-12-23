@@ -118,11 +118,31 @@ class AccountTests(unittest.TestCase):
             self.assertEqual(store.path.read_text(), '"users" {')
             launch.assert_not_called()
 
-    def test_new_external_login_readds_deleted_account(self):
+    def test_reboot_reappearing_entry(self):
         with fixture() as (store, _, _):
             store.sync()
+            old = store.path.read_bytes()
             store.change(A, remove=True)
-            doc = store.document()
-            doc['users'][A] = {'AccountName': 'first', 'PersonaName': 'Первый'}
-            store.path.write_text(app.dump_vdf(doc), encoding='utf-8')
-            self.assertEqual(len(store.sync()), 2)
+            store.path.write_bytes(old)
+            restarted = app.Accounts(store.root, store.state)
+            with patch.object(app, 'process_is_steam', return_value=False), patch.object(app, 'steam_is_running', return_value=True):
+                self.assertEqual([x['steam_id'] for x in restarted.sync()], [B])
+                self.assertEqual(store.path.read_bytes(), old)
+            with patch.object(app, 'process_is_steam', return_value=False), patch.object(app, 'steam_is_running', return_value=False):
+                self.assertEqual([x['steam_id'] for x in restarted.sync()], [B])
+            self.assertEqual(set(store.document()['users']), {B})
+            self.assertEqual(store.load()['removed'], [A])
+            self.assertEqual(store.document()['unrelated'], 'preserve')
+            store.path.write_bytes(old)
+            self.assertEqual(len(restarted.sync(restore=A)), 2)
+            self.assertEqual(restarted.load()['removed'], [])
+
+    def test_skip_cleanup_if_process_check_fails(self):
+        with fixture() as (store, _, _):
+            store.sync()
+            old = store.path.read_bytes()
+            store.change(A, remove=True)
+            store.path.write_bytes(old)
+            with patch.object(app, 'steam_is_running', side_effect=OSError('unavailable')):
+                self.assertEqual(len(store.sync()), 1)
+            self.assertEqual(store.path.read_bytes(), old)

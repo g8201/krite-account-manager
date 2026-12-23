@@ -635,7 +635,7 @@ class Accounts:
         for sid, account in result['accounts'].items():
             if not re.fullmatch(r'7656119\d{10}', sid) or not isinstance(account, dict) or account.get('steam_id') != sid or not all(isinstance(account.get(field, ''), str) for field in ('name', 'login', 'timestamp')):
                 raise ValueError('Повреждена запись истории krite. Исходный файл сохранён.')
-        if not all(isinstance(sid, str) for sid in result['removed']):
+        if not all(isinstance(sid, str) and re.fullmatch(r'7656119\d{10}', sid) for sid in result['removed']):
             raise ValueError('Повреждён список удалённых аккаунтов.')
         return result
 
@@ -658,7 +658,8 @@ class Accounts:
         for sid, raw in users.items():
             if not re.fullmatch(r'7656119\d{10}', sid) or not isinstance(raw, dict):
                 continue
-            removed.discard(sid)
+            if sid in removed:
+                continue
             fields = {key.casefold(): value for key, value in raw.items()}
             if not all(isinstance(fields.get(key, ''), str) for key in ('accountname', 'personaname', 'timestamp')):
                 raise ValueError('Повреждена запись аккаунта в loginusers.vdf.')
@@ -666,6 +667,21 @@ class Accounts:
                 continue
             last_result = state['accounts'].get(sid, {}).get('result', '')
             state['accounts'][sid] = {'steam_id': sid, 'login': fields.get('accountname', ''), 'name': fields.get('personaname') or fields.get('accountname', sid), 'timestamp': fields.get('timestamp', '0'), 'remembered': fields.get('rememberpassword') == '1', 'result': last_result}
+        # Steam can restore a stale copy after a reboot. Never edit a live client file.
+        stale = removed.intersection(users)
+        if stale:
+            try:
+                pid = active_session()[0]
+                if not (sys.platform == "win32" and pid and process_is_steam(pid)) and not steam_is_running():
+                    snapshot = self.path.read_bytes()
+                    fresh = parse_vdf(snapshot.decode('utf-8-sig'))
+                    records = branch(fresh, 'users')
+                    for sid in stale:
+                        records.pop(sid, None)
+                    if self.path.read_bytes() == snapshot and self.load()['removed'] == state['removed']:
+                        atomic_write(self.path, dump_vdf(fresh).encode('utf-8'))
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass  # Keep the exclusion and retry on the next refresh.
         state['removed'] = sorted(removed)
         for sid in removed:
             state['accounts'].pop(sid, None)
@@ -704,6 +720,8 @@ class Accounts:
             raise ValueError('У аккаунта нет логина. Добавьте его входом по токену.')
         if remove:
             users.pop(sid, None)
+            for previous in state['removed']:
+                users.pop(previous, None)
             state['accounts'].pop(sid, None)
             state['removed'] = sorted(set(state['removed']) | {sid})
         else:
@@ -719,8 +737,8 @@ class Accounts:
             target.update(WantsOfflineMode='0', SkipOfflineModeWarning='0', Timestamp=str(int(time.time())))
         import winreg
         config_path = self.root / 'config' / 'config.vdf'
-        config_doc = parse_vdf(config_path.read_text(encoding='utf-8-sig')) if config_path.exists() else {}
         if not remove:
+            config_doc = parse_vdf(config_path.read_text(encoding='utf-8-sig')) if config_path.exists() else {}
             disable_chooser(config_doc)
         paths = (self.path, self.state) if remove else (self.path, self.state, config_path)
         persona_path = None
@@ -940,28 +958,43 @@ class DiscordPresence:
             self.cancel.wait(10)
 
 
-class DeleteDialog(ctk.CTkToplevel):
+class DeleteDialog(tk.Toplevel):
     def __init__(self, owner):
-        super().__init__(owner, fg_color='#100b18')
+        super().__init__(owner, bg='#010203')
+        self.withdraw()
         self.result = False
         self.title('Вы уверены?')
-        self.geometry('460x224')
-        self.resizable(False, False)
         self.transient(owner)
+        self.overrideredirect(True)
+        if sys.platform == 'win32':
+            self.attributes('-transparentcolor', '#010203')
         self.protocol('WM_DELETE_WINDOW', self.reject)
-        self.columnconfigure(0, weight=1)
-        ctk.CTkLabel(self, text='Вы уверены?', text_color='#f2eaff', font=ctk.CTkFont(owner.display_font, 25, 'bold')).grid(row=0, column=0, padx=28, pady=(26, 13))
-        ctk.CTkLabel(self, text='Удалить аккаунт из менеджера\nи сохранённого списка Steam?', text_color='#cfbfdc', justify='center', font=ctk.CTkFont(owner.display_font, 15)).grid(row=1, column=0, padx=25)
-        actions = ctk.CTkFrame(self, fg_color='transparent')
-        actions.grid(row=2, column=0, pady=(24, 20))
-        ctk.CTkButton(actions, text='Отмена', width=172, height=42, corner_radius=12, fg_color='#281a35', hover_color='#43294f', command=self.reject).pack(side='left', padx=(0, 12))
-        ctk.CTkButton(actions, text='Удалить', width=172, height=42, corner_radius=12, fg_color='#933b72', hover_color='#b64e8d', command=self.accept).pack(side='left')
+        card = ctk.CTkFrame(self, fg_color='#1b182b', border_color='#50436a',
+                            border_width=1, corner_radius=22, bg_color='#010203')
+        card.pack(fill='both', expand=True)
+        ctk.CTkLabel(card, text='×', width=40, height=40, corner_radius=20,
+                     fg_color='#402436', text_color='#ff96af',
+                     font=ctk.CTkFont(owner.display_font, 27)).pack(pady=(22, 8))
+        ctk.CTkLabel(card, text='Удалить аккаунт?', text_color=owner.TEXT,
+                     font=ctk.CTkFont(owner.display_font, 21, 'bold')).pack()
+        ctk.CTkLabel(card, text='Steam закроется. Аккаунт исчезнет из списков\nKrite и Steam на этом компьютере.',
+                     text_color='#beb6d5', justify='center', font=ctk.CTkFont(owner.display_font, 14)).pack(padx=30, pady=(6, 20))
+        actions = ctk.CTkFrame(card, fg_color='transparent')
+        actions.pack(padx=26, pady=(0, 24))
+        ctk.CTkButton(actions, text='Отмена', width=164, height=40, corner_radius=13, fg_color='#302b45', hover_color='#443a60', command=self.reject).pack(side='left', padx=(0, 12))
+        ctk.CTkButton(actions, text='Удалить', width=164, height=40, corner_radius=13, fg_color='#a53659', hover_color='#c74569', command=self.accept).pack(side='left')
         self.bind('<Escape>', lambda event: self.reject())
         self.update_idletasks()
-        x = owner.winfo_rootx() + (owner.winfo_width() - 460) // 2
-        y = owner.winfo_rooty() + (owner.winfo_height() - 224) // 2
-        self.geometry(f'+{max(0, x)}+{max(0, y)}')
-        self.after(10, self.grab_set)
+        x = owner.winfo_rootx() + (owner.winfo_width() - self.winfo_reqwidth()) // 2
+        y = owner.winfo_rooty() + (owner.winfo_height() - self.winfo_reqheight()) // 2
+        self.geometry(f'+{x}+{y}')
+        self.deiconify()
+        self.lift()
+        self.after(10, self.activate)
+
+    def activate(self):
+        self.grab_set()
+        self.focus_set()
 
     def accept(self):
         self.result = True
@@ -981,11 +1014,11 @@ def display_scale(dpi, width, height):
 
 
 class App(ctk.CTk):
-    BG = '#100f19'
-    CARD = '#1b1929'
-    ACTIVE_CARD = '#29223f'
+    BG = '#100f1c'
+    CARD = '#1c1a2e'
+    ACTIVE_CARD = '#2c2348'
     CARD_HOVER = '#28243b'
-    EDGE = '#312e44'
+    EDGE = '#34304b'
     ACCENT = '#9574ec'
     GLOW = '#c2a6ff'
     TEXT = '#f6f5ff'
@@ -1075,7 +1108,7 @@ class App(ctk.CTk):
         ctk.CTkLabel(header, text='Krite Account Manager', height=26, anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 20, 'bold')).grid(row=0, column=1, sticky='sew', pady=(10, 0))
         self.current_account = ctk.CTkLabel(header, text='Steam не запущен', height=20, anchor='w', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 11))
         self.current_account.grid(row=1, column=1, sticky='new', pady=(0, 10))
-        self.add_button = ctk.CTkButton(header, text='+  Добавить аккаунт', width=174, height=38, corner_radius=12, fg_color='#7955d5', hover_color=self.ACCENT, font=ctk.CTkFont(self.display_font, 12, 'bold'), command=self.toggle_tokenbar)
+        self.add_button = ctk.CTkButton(header, text='+  Добавить аккаунт', width=174, height=38, corner_radius=12, fg_color='#7350d4', hover_color=self.ACCENT, font=ctk.CTkFont(self.display_font, 12, 'bold'), command=self.toggle_tokenbar)
         self.add_button.grid(row=0, column=3, rowspan=2, padx=(10, 0))
         self.update_button = ctk.CTkButton(header, text='Проверить обновления', width=165, height=38,
                                            corner_radius=12, fg_color=self.CARD, border_width=1, border_color=self.EDGE, hover_color=self.CARD_HOVER,
@@ -1109,18 +1142,26 @@ class App(ctk.CTk):
         self.token.grid(row=0, column=0, sticky='ew', padx=(14, 12), pady=8)
         self.token.bind('<Return>', lambda event: self.start())
         self.token.bind('<Control-KeyPress>', lambda event: self.clipboard_event(event, self.token), add='+')
-        self.enter = ctk.CTkButton(self.token_bar, text='Войти по токену', width=160, height=42, corner_radius=11, fg_color='#7955d5', hover_color=self.ACCENT, command=self.start)
+        self.enter = ctk.CTkButton(self.token_bar, text='Войти по токену', width=160, height=42, corner_radius=11, fg_color='#7350d4', hover_color=self.ACCENT, command=self.start)
         self.enter.grid(row=0, column=1, padx=(0, 12))
         ctk.CTkButton(self.token_bar, text='×', width=32, height=32, corner_radius=10, fg_color='#302b46', hover_color='#453b64', command=self.toggle_tokenbar).grid(row=0, column=2, padx=(0, 12))
         self.token_bar.grid_remove()
 
-        self.status_panel = ctk.CTkFrame(self, height=44, corner_radius=18, fg_color=self.CARD, border_width=1, border_color=self.EDGE)
+        self.status_panel = ctk.CTkFrame(self, corner_radius=17, fg_color='#211c36', border_width=1, border_color='#41365f')
         self.status_panel.grid(row=4, column=0, sticky='ew', padx=26, pady=(0, 18))
-        self.status_panel.columnconfigure(0, weight=1)
-        self.status_led = ctk.CTkFrame(self.status_panel, width=8, height=8, corner_radius=4, fg_color=self.GLOW)
-        self.status_led.place(x=20, rely=.5, anchor='center')
-        self.status = ctk.CTkLabel(self.status_panel, text='Готов к работе', text_color=self.TEXT, anchor='center', justify='center', wraplength=800, font=ctk.CTkFont(self.display_font, 14, 'bold'), height=30)
-        self.status.grid(row=0, column=0, sticky='ew', padx=40, pady=5)
+        self.status_panel.columnconfigure(1, weight=1)
+        self.status_led = ctk.CTkLabel(self.status_panel, width=32, height=30, corner_radius=14,
+                                     text='✓', font=ctk.CTkFont(self.display_font, 17, 'bold'),
+                                     fg_color='#3a2c5c', text_color='#d3baff')
+        self.status_led.grid(row=0, column=0, padx=(12, 10), pady=9)
+        self.status = ctk.CTkLabel(self.status_panel, text='Готов к работе', text_color=self.TEXT,
+                                   anchor='w', justify='left', wraplength=560,
+                                   font=ctk.CTkFont(self.display_font, 14, 'bold'), height=30)
+        self.status.grid(row=0, column=1, sticky='ew', pady=8)
+        self.version_chip = ctk.CTkLabel(self.status_panel, text='v' + VERSION, width=76, height=24,
+                                       corner_radius=12, fg_color='#302846', text_color='#c7b6eb',
+                                       font=ctk.CTkFont(self.display_font, 12, 'bold'))
+        self.version_chip.grid(row=0, column=2, padx=(12, 14))
         self.status_kind = 'neutral'
         self.bind('<Configure>', self.on_resize, add='+')
         self.refresh_accounts()
@@ -1166,9 +1207,18 @@ class App(ctk.CTk):
     def install_update(self):
         if self.update_ready is None or self.busy or not self.update_ready.is_file():
             return
+        if self.opening_sid is not None:
+            self.set_status('Дождитесь завершения входа', 'pending')
+            return
+        self.set_status('Устанавливаю обновление…', 'progress')
+        self.update_idletasks()
+        language = 'english' if LANGUAGE == 'en' else 'russian'
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith('_PYI_')}
+        env['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
         try:
-            subprocess.Popen([str(self.update_ready), '/LANG=' + ('english' if LANGUAGE == 'en' else 'russian')],
-                             creationflags=0x08000000)
+            subprocess.Popen([str(self.update_ready), '/LANG=' + language, '/VERYSILENT',
+                              '/NORESTART', '/NORESTARTAPPLICATIONS', '/KRITEUPDATE'],
+                             cwd=self.update_ready.parent, env=env, creationflags=0x08000000)
         except OSError as error:
             self.set_status(str(error), 'error')
         else:
@@ -1295,7 +1345,7 @@ class App(ctk.CTk):
             sid = account['steam_id']
             current = (int(sid) & 0xffffffff) == active
             invalid = account.get('result') == 'invalid'
-            tile = ctk.CTkFrame(self.account_list, height=68, corner_radius=15, fg_color=self.ACTIVE_CARD if current else self.CARD, border_width=1, border_color='#8565a1' if current else self.EDGE)
+            tile = ctk.CTkFrame(self.account_list, height=68, corner_radius=18, fg_color=self.ACTIVE_CARD if current else self.CARD, border_width=1, border_color='#8565a1' if current else self.EDGE)
             tile.pack(fill='x', padx=8, pady=3)
             tile.grid_propagate(False)
             tile.grid_anchor('w')
@@ -1315,7 +1365,7 @@ class App(ctk.CTk):
             label = '●  Сейчас' if current else 'Вход не завершён' if invalid else ''
             state_label = ctk.CTkLabel(tile, text=label, width=136, height=26, corner_radius=13, fg_color='#193b37' if current else '#432539' if label else 'transparent', text_color='#b7e9c9' if current else '#e9a1b5', font=ctk.CTkFont(self.display_font, 11))
             state_label.grid(row=0, column=2, rowspan=2, padx=8)
-            ctk.CTkButton(tile, text='Войти', width=88, height=32, corner_radius=10, text_color='#e3d9ff', fg_color='#393052', hover_color='#584382', command=lambda selected=sid: self.account_action(selected)).grid(row=0, column=3, rowspan=2, padx=(8, 8))
+            ctk.CTkButton(tile, text='Войти', width=88, height=32, corner_radius=10, text_color='#e3d9ff', fg_color='#3a305a', hover_color='#594580', border_width=1, border_color='#554577', command=lambda selected=sid: self.account_action(selected)).grid(row=0, column=3, rowspan=2, padx=(8, 8))
             ctk.CTkButton(tile, text='×', width=32, height=32, corner_radius=10, text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 18), fg_color='transparent', hover_color='#74445d', command=lambda selected=sid: self.account_action(selected, True)).grid(row=0, column=4, rowspan=2, padx=(0, 16))
             self.account_labels[sid] = (title_label, detail_label, state_label)
             self.request_avatar(sid)
@@ -1466,7 +1516,7 @@ class App(ctk.CTk):
         if self.status_kind == 'progress':
             color = self.blend('#72518c', '#d2a8eb', (math.sin(self.phase * 3) + 1) * .5)
             if color != getattr(self, 'led_color', None):
-                self.status_led.configure(fg_color=color)
+                self.status_led.configure(text_color=color)
                 self.led_color = color
         self.animation_next += 1 / 60
         if self.animation_next < time.perf_counter():
@@ -1479,7 +1529,9 @@ class App(ctk.CTk):
         color = colors[kind]
         self.status_kind = kind
         self.status.configure(text=text, text_color=color)
-        self.status_led.configure(fg_color=color)
+        glyph = {'neutral': '✓', 'progress': '…', 'success': '✓', 'error': '!', 'invalid': '!', 'pending': '↓'}[kind]
+        self.status_led.configure(text=glyph, text_color=color, fg_color=self.blend(self.CARD, color, .16))
+        self.status_panel.configure(fg_color=self.blend(self.CARD, color, .05))
         self.led_color = color
         self.status_panel.configure(border_color=self.blend(self.EDGE, color, .4))
         if kind in ('progress', 'success', 'error', 'invalid', 'pending'):

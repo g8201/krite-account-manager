@@ -239,9 +239,10 @@ def check():
         assert root.status.cget('font').cget('size') >= 14
         assert root.status_panel.winfo_height() <= 60 * float(os.environ.get('KRITE_SMOKE_SCALE', '1'))
         assert 'можно выбрать' not in root.status.cget('text')
-        assert root.status.cget('anchor') == 'center'
-        center = root.status.winfo_x() + root.status.winfo_width() / 2
-        assert abs(center - root.status_panel.winfo_width() / 2) < 2
+        assert root.status.cget('anchor') == 'w'
+        assert root.status.winfo_x() > root.status_led.winfo_x() + root.status_led.winfo_width()
+        assert root.status.winfo_x() + root.status.winfo_width() < root.version_chip.winfo_x()
+        assert root.version_chip.cget('text').startswith('v')
         led_center = root.status_led.winfo_y() + root.status_led.winfo_height() / 2
         assert abs(led_center - root.status_panel.winfo_height() / 2) < 1.1
         assert root.brand_icon.cget('image') is not None
@@ -267,7 +268,8 @@ def check():
         from app import DeleteDialog
         dialog = DeleteDialog(root)
         root.update()
-        assert dialog.title() == 'Вы уверены?'
+        assert dialog.overrideredirect()
+        assert dialog.winfo_viewable()
         dialog.after(50, dialog.reject)
         root.wait_window(dialog)
         assert not dialog.result
