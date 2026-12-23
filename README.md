@@ -24,7 +24,7 @@ py -3.12 -m venv .venv
 "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
 ```
 
-`build.cmd` builds the Russian app only. `app_en.py` is generated from `app.py` and `make_english.py` so both versions share the same logic. Update `make_english.py` when adding visible Russian text. Do not edit the generated English source directly. Source changes can be tested locally with `python -m unittest discover -s . -q` and `python gui_smoke.py` on a Linux test display.
+`build.cmd` builds both language variants and compiles the installer when Inno Setup is installed. `app_en.py` is generated from `app.py` and `make_english.py` so both versions share the same logic. Update `make_english.py` when adding visible Russian text. Do not edit the generated English source directly. Source changes can be tested locally with `python -m unittest discover -s . -q` and `python gui_smoke.py` on a Linux test display.
 
 ## Data and limitations
 
