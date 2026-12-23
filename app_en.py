@@ -1146,7 +1146,9 @@ class App(ctk.CTk):
 
     def finish_resize(self):
         self.resize_job = None
-        self.status.configure(wraplength=max(500, self.winfo_width() - 110))
+        width = self.status.winfo_width() / self.status._get_widget_scaling()
+        if width > 1:
+            self.status.configure(wraplength=max(1, int(width) - 4))
 
     def refresh_loop(self):
         self.refresh_accounts()
@@ -1220,10 +1222,11 @@ class App(ctk.CTk):
             invalid = account.get('result') == 'invalid'
             tile = ctk.CTkFrame(self.account_list, height=76, corner_radius=20, fg_color=self.CARD, border_width=1, border_color='#8565a1' if current else self.EDGE)
             tile.pack(fill='x', padx=8, pady=5)
-            tile.pack_propagate(False)
+            tile.grid_propagate(False)
+            tile.grid_anchor('w')
             tile.grid_columnconfigure(1, weight=1)
             self.tiles[sid] = tile
-            effect = {'sid': sid, 'frame': tile, 'hover': False, 'value': 0.0, 'intro': 0.0, 'index': index, 'active': current, 'colors': None}
+            effect = {'sid': sid, 'frame': tile, 'hover': False, 'value': 0.0, 'index': index, 'active': current, 'colors': None}
             self.card_effects.append(effect)
             picture = self.avatar_images.get(sid)
             name = ' '.join(str(account.get('name') or account.get('login') or sid).split())
@@ -1359,13 +1362,12 @@ class App(ctk.CTk):
                 continue
             hover = 1 if effect['hover'] else 0
             effect['value'] += (hover - effect['value']) * easing
-            effect['intro'] = min(1, effect['intro'] + dt / 0.3)
             pulse = (math.sin(self.phase + effect['index'] * 0.9) + 1) * 0.5
             base_border = self.ACCENT if effect['active'] else self.EDGE
             pulse_color = self.GLOW
             surface = self.blend(self.CARD, self.CARD_HOVER, effect['value'])
             rim = self.blend(base_border, pulse_color, pulse * 0.4)
-            colors = (self.blend(self.BG, surface, effect['intro']), self.blend(rim, self.GLOW, effect['value']))
+            colors = (surface, self.blend(rim, self.GLOW, effect['value']))
             changes = {}
             previous = effect['colors']
             if previous is None or colors[0] != previous[0]:
@@ -1580,7 +1582,7 @@ class App(ctk.CTk):
         self.cancel.set()
         self.validation_cancel.set()
         self.discord_thread.join(timeout=0.25)
-        for job in (getattr(self, 'animation_job', None), getattr(self, 'poll_job', None), getattr(self, 'accounts_refresh_job', None), getattr(self, 'gc_job', None), self.toast_job):
+        for job in (getattr(self, 'animation_job', None), getattr(self, 'poll_job', None), getattr(self, 'accounts_refresh_job', None), getattr(self, 'gc_job', None), self.resize_job, self.toast_job):
             if job is not None:
                 self.after_cancel(job)
         if self.toast is not None:

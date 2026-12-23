@@ -262,6 +262,8 @@ def check():
         root.wait_window(dialog)
         assert dialog.result
         # Exercise the animation clock with several cards, not just one tile.
+        root.geometry('900x600')
+        root.update()
         doc = store.document()
         for index in range(2, 9):
             sid = str(int(A) + index)
@@ -274,6 +276,30 @@ def check():
         while time.monotonic() < end:
             root.update()
             time.sleep(.005)
+        root.geometry('900x600')
+        root.update()
+        viewport = root.account_list._parent_canvas
+        viewport.yview_moveto(0)
+        root.update()
+        cards = dict(root.tiles)
+        hidden = [tile for tile in cards.values()
+                  if tile.winfo_rooty() >= viewport.winfo_rooty() + viewport.winfo_height()]
+        assert hidden
+        scale = float(os.environ.get('KRITE_SMOKE_SCALE', '1'))
+        for w, h in ((1920, 1080), (2560, 1440), (3840, 2160)):
+            root.geometry(f'{round(w/scale)}x{round(h/scale)}')
+            root.update()
+            end = time.monotonic() + .16
+            while time.monotonic() < end:
+                root.update()
+                for tile in hidden:
+                    if tile.winfo_rooty() < viewport.winfo_rooty() + viewport.winfo_height():
+                        assert tile.cget('fg_color') == root.CARD, 'Newly visible card flashed'
+                time.sleep(.008)
+            assert cards == root.tiles
+            assert root.winfo_width() <= w + 2
+            root.geometry('900x600')
+            root.update()
         root.frame_intervals.clear()
         if root.card_effects:
             root.card_effects[0]['hover'] = True
