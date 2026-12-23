@@ -10,8 +10,9 @@ class IntegrationTests(unittest.TestCase):
     def test_detected_login_window_finishes_without_waiting(self):
         watcher = Mock()
         watcher.detected.return_value = True
+        watcher.rejected.return_value = False
         with patch('app.LoginWindowWatch', return_value=watcher), patch('app.active_session') as active:
-            self.assertFalse(app.wait_for_login('76561198000000000'))
+            self.assertEqual(app.wait_for_login('76561198000000000'), app.LOGIN_PROMPT)
             active.assert_not_called()
             watcher.close.assert_called_once()
 
@@ -90,3 +91,11 @@ class IntegrationTests(unittest.TestCase):
         original = {'client_id': '1584013978512920680', 'large_image': 'krite_icon'}
         with patch('app.build_opener', side_effect=OSError('offline')):
             self.assertEqual(app.refresh_discord_icon(original), original)
+
+    @unittest.skipUnless(app.sys.platform == 'win32', 'requires Windows PowerShell')
+    def test_login_watch_parses(self):
+        path = app.Path(__file__).parent / 'assets' / 'steam_login_watch.ps1'
+        script = path.read_text(encoding='utf-8')
+        app.subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+                            "$ErrorActionPreference='Stop'; [Console]::InputEncoding=[Text.Encoding]::UTF8; $null=[scriptblock]::Create([Console]::In.ReadToEnd())"],
+                           input=script, encoding='utf-8', check=True, timeout=15)

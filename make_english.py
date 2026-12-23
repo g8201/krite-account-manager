@@ -3,6 +3,11 @@ import ast
 from pathlib import Path
 
 TRANSLATIONS = {
+    'Steam не подтвердил вход · время ожидания истекло': 'Steam sign-in confirmation timed out',
+    'Steam просит войти · проверьте данные аккаунта': 'Steam requests sign-in · check account details',
+    'Неверные данные аккаунта · вход не завершён': 'Incorrect account details · sign-in incomplete',
+    'Загрузка ': 'Downloading ',
+    'Не удалось скачать обновление': 'Could not download update',
     'Закреплённые': 'Pinned',
     'Дождитесь завершения операции': 'Wait for the current operation to finish',
     'Не удалось сохранить закрепление': 'Could not save pin settings',

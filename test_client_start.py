@@ -24,6 +24,11 @@ class ClientStart(unittest.TestCase):
     def test_unconfirmed(self):
         self.assertEqual(self.run_card(False), ('result', 1, ('sample', 'invalid', app.FAILED_LOGIN)))
 
+    def test_prompt_and_rejected_are_distinct(self):
+        for message in (app.LOGIN_PROMPT, app.LOGIN_REJECTED):
+            self.assertEqual(self.run_card(message)[2], ('sample', 'invalid', message))
+        self.assertNotEqual(app.LOGIN_PROMPT, app.LOGIN_REJECTED)
+
     def test_confirmed(self):
         self.assertEqual(self.run_card(True)[2][1], 'success')
 

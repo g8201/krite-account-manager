@@ -23,7 +23,7 @@ def read_url(url, limit):
             'api.github.com', 'github.com', 'release-assets.githubusercontent.com',
             'objects.githubusercontent.com'):
         raise ValueError('Unexpected update host')
-    with urlopen(Request(url, headers={'User-Agent': 'Krite-Account-Manager/1.0', 'Accept': 'application/vnd.github+json'}), timeout=12) as response:
+    with urlopen(Request(url, headers={'User-Agent': 'Krite-Account-Manager/1.0', 'Accept': 'application/vnd.github+json'}), timeout=4 if parsed.hostname == 'api.github.com' else 12) as response:
         if response.url != url:
             final = urlsplit(response.url)
             if final.scheme != 'https' or final.hostname not in (

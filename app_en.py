@@ -32,7 +32,9 @@ try:
 except ImportError:
     VERSION = '1.0.0'
 LANGUAGE = 'en'
-FAILED_LOGIN = 'Account invalid · sign-in incomplete'
+FAILED_LOGIN = 'Steam sign-in confirmation timed out'
+LOGIN_PROMPT = 'Steam requests sign-in · check account details'
+LOGIN_REJECTED = 'Incorrect account details · sign-in incomplete'
 
 def clipboard_shortcut(event, platform=None):
     if not getattr(event, 'state', 0) & 4:
@@ -332,7 +334,10 @@ class LoginWindowWatch:
             pass
 
     def detected(self):
-        return self.process is not None and self.process.poll() == 42
+        return self.process is not None and self.process.poll() in (42, 43)
+
+    def rejected(self):
+        return self.process is not None and self.process.poll() == 43
 
     def close(self):
         if self.process is not None and self.process.poll() is None:
@@ -363,7 +368,7 @@ def monitor_login(steam_id, previous_pid=0, cancel=None, timeout=12, watcher=Non
         if cancel is not None and cancel.is_set():
             return False
         if watcher is not None and watcher.detected():
-            return False
+            return LOGIN_REJECTED if watcher.rejected() else LOGIN_PROMPT
         pid, user = active_session()
         if pid > 0 and pid != previous_pid and (user == expected):
             if process_is_steam(pid):
@@ -1000,7 +1005,7 @@ class App(ctk.CTk):
     GLOW = '#bb9aff'
     TEXT = '#f6f5ff'
     MUTED = '#b1aec8'
-    WINDOW_OPACITY = 0.96
+    WINDOW_OPACITY = 0.99
     INTRO_DURATION = 0.28
 
     def __init__(self):
@@ -1039,6 +1044,7 @@ class App(ctk.CTk):
         self.account_rows = []
         self.account_signature = None
         self.pinned_only = False
+        self.pin_motion = None
         self.pin_icons = (pin_image(False), pin_image(True))
         self.accounts = None
         self.avatar_images = {}
@@ -1059,6 +1065,8 @@ class App(ctk.CTk):
         self.toast_kind = None
         self.update_ready = None
         self.update_checking = False
+        self.update_downloading = False
+        self.last_checked = -100.0
         self.report_callback_exception = self.gui_error
         families = {str(name).casefold(): str(name) for name in self.tk.call('font', 'families')}
         self.display_font = next((families[name.casefold()] for name in ('Segoe UI Variable Display', 'Inter', 'Segoe UI', 'DejaVu Sans') if name.casefold() in families), 'Segoe UI')
@@ -1106,7 +1114,7 @@ class App(ctk.CTk):
         self.pin_filter = ctk.CTkButton(tools, text='Pinned', image=self.pin_icons[0], width=148, height=34, corner_radius=13, fg_color=self.CARD, hover_color='#463961', text_color='#d5cced', command=self.filter_pins)
         self.pin_filter.grid(row=0, column=2, sticky='w', padx=(14, 0))
         self.account_list = ctk.CTkScrollableFrame(self, fg_color='transparent', scrollbar_button_color='#403853', scrollbar_button_hover_color='#a57bc4')
-        self.account_list.grid(row=2, column=0, sticky='nsew', padx=(12, 19), pady=(0, 12))
+        self.account_list.grid(row=2, column=0, sticky='nsew', padx=(20, 13), pady=(0, 10))
         self.token_bar = ctk.CTkFrame(self, corner_radius=17, fg_color=self.CARD, border_width=1, border_color=self.EDGE)
         self.token_bar.grid(row=3, column=0, sticky='ew', padx=26, pady=(0, 12))
         self.token_bar.columnconfigure(0, weight=1)
@@ -1121,10 +1129,13 @@ class App(ctk.CTk):
         self.status_panel = ctk.CTkFrame(self, corner_radius=17, fg_color='#211c36', border_width=1, border_color='#41365f')
         self.status_panel.grid(row=4, column=0, sticky='ew', padx=26, pady=(0, 18))
         self.status_panel.columnconfigure(1, weight=1)
-        self.status_led = ctk.CTkLabel(self.status_panel, width=32, height=30, corner_radius=14, text='✓', font=ctk.CTkFont(self.display_font, 17, 'bold'), fg_color='#3a2c5c', text_color='#d3baff')
-        self.status_led.grid(row=0, column=0, padx=(12, 10), pady=9)
+        scale = self.status_panel._get_widget_scaling()
+        self.status_led = tk.Canvas(self.status_panel, width=round(66 * scale), height=round(7 * scale), highlightthickness=0, bd=0, bg='#211c36')
+        self.status_led.grid(row=0, column=0, padx=(round(18 * scale), round(14 * scale)))
+        self.status_led.create_image(0, 0, anchor='nw', tags='wave')
+        self.prepare_wave(self.GLOW, '#211c36')
         self.status = ctk.CTkLabel(self.status_panel, text='Ready', text_color=self.TEXT, anchor='w', justify='left', wraplength=560, font=ctk.CTkFont(self.display_font, 14, 'bold'), height=30)
-        self.status.grid(row=0, column=1, sticky='ew', pady=8)
+        self.status.grid(row=0, column=1, sticky='ew', pady=10)
         self.version_chip = ctk.CTkLabel(self.status_panel, text='v' + VERSION, width=76, height=24, corner_radius=12, fg_color='#302846', text_color='#c7b6eb', font=ctk.CTkFont(self.display_font, 12, 'bold'))
         self.version_chip.grid(row=0, column=2, padx=(12, 14))
         self.status_kind = 'neutral'
@@ -1143,7 +1154,7 @@ class App(ctk.CTk):
         self.poll()
         self.gc_job = self.after(2000, self.collect_ui_cycles)
         if sys.platform == 'win32':
-            self.after(5000, self.check_updates)
+            self.after(350, self.check_updates)
 
     def update_action(self):
         if self.update_ready is not None:
@@ -1152,22 +1163,28 @@ class App(ctk.CTk):
             self.check_updates(manual=True)
 
     def check_updates(self, manual=False):
-        if self.update_checking or self.update_ready is not None:
+        if self.update_checking or self.update_downloading or self.update_ready is not None:
+            return
+        if time.monotonic() - self.last_checked < 30:
+            if manual:
+                self.set_status('Already up to date', 'success')
             return
         self.update_checking = True
         self.update_button.configure(state='disabled', text='Checking for updates…')
 
         def worker():
+            release = None
             try:
                 from update_client import available_release, download_verified
                 release = available_release(VERSION)
                 if release is not None and (not self.cancel.is_set()):
+                    self.messages.put(('release_found', 0, release[0]))
                     path = download_verified(release)
                     self.messages.put(('update', 0, (release[0], path)))
                 else:
                     self.messages.put(('update_check', 0, (manual, None)))
             except Exception as error:
-                self.messages.put(('update_check', 0, (manual, type(error).__name__)))
+                self.messages.put(('update_check', 0, (manual or release is not None, type(error).__name__)))
         threading.Thread(target=worker, daemon=True).start()
 
     def install_update(self):
@@ -1305,15 +1322,61 @@ class App(ctk.CTk):
         except (OSError, ValueError):
             self.set_status('Could not save pin settings', 'error')
             return
-        self.refresh_accounts()
-        if pinned:
-            self.account_list._parent_canvas.yview_moveto(0)
+        for row in self.account_rows:
+            if row['steam_id'] == sid:
+                row['pinned'] = pinned
+        self.account_rows.sort(key=lambda row: (not row.get('pinned'), row['name'].casefold(), row['steam_id']))
+        signature = tuple(((row['steam_id'], row.get('pinned', False)) for row in self.account_rows))
+        self.account_signature = (signature, self.account_signature[1])
+        self.move_pin(sid, pinned)
         self.set_status('Account pinned' if pinned else 'Account unpinned')
+    ROW_STEP = 80
+
+    def move_pin(self, sid, pinned):
+        tile = self.tiles[sid]
+        if self.pinned_only and (not pinned):
+            tile.destroy()
+            del self.tiles[sid], self.account_labels[sid], self.avatar_labels[sid]
+            self.card_effects = [fx for fx in self.card_effects if fx['sid'] != sid]
+            if not self.tiles:
+                self.render_accounts()
+                return
+            self.list_extent.configure(height=round(len(self.tiles) * self.ROW_STEP * self.status._get_widget_scaling()))
+            self.account_count.configure(text=f'{len(self.tiles)} / {len(self.account_rows)}')
+        else:
+            tile.lift()
+            tile.grid_slaves(row=0, column=4)[0].configure(image=self.pin_icons[pinned], fg_color='#51387a' if pinned else 'transparent')
+        self.tiles = {r['steam_id']: self.tiles[r['steam_id']] for r in self.account_rows if r['steam_id'] in self.tiles}
+        positions = {key: i for i, key in enumerate(self.tiles)}
+        scale = self.status._get_widget_scaling()
+        moves = []
+        for fx in self.card_effects:
+            fx['index'] = positions[fx['sid']]
+            start = fx['frame'].winfo_y() / scale
+            end = self.ROW_STEP * fx['index'] + 4
+            if abs(end - start) > 0.6:
+                moves.append((fx['frame'], start, end))
+        canvas = self.account_list._parent_canvas
+        scroll = canvas.yview()[0]
+        goal = min(scroll, positions[sid] / len(self.tiles)) if pinned else scroll
+        self.pin_motion = (time.perf_counter(), moves, scroll, goal)
+
+    def animate_pin(self, now):
+        start, moves, scroll, goal = self.pin_motion
+        t = min(1.0, max(0.0, (now - start) / 0.32))
+        mix = t * t * (3 - 2 * t)
+        for tile, source, target in moves:
+            tile.place(y=source + (target - source) * mix, relwidth=1)
+        if goal != scroll:
+            self.account_list._parent_canvas.yview_moveto(scroll + (goal - scroll) * mix)
+        if t >= 1:
+            self.pin_motion = None
 
     def render_accounts(self, active=None):
         if not hasattr(self, 'account_list'):
             return
         active = active if active is not None else self.account_signature[1] if self.account_signature else 0
+        self.pin_motion = None
         for widget in self.account_list.winfo_children():
             widget.destroy()
         self.avatar_labels = {}
@@ -1328,34 +1391,41 @@ class App(ctk.CTk):
             if self.pinned_only and (not query):
                 empty = 'Click the pin beside Sign in to pin an account'
             ctk.CTkLabel(self.account_list, text=empty, text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 16)).pack(pady=60)
+        if shown:
+            self.list_extent = tk.Frame(self.account_list, width=1, height=round(len(shown) * self.ROW_STEP * self.status._get_widget_scaling()), bg=self.BG)
+            self.list_extent.pack(anchor='w')
         for index, account in enumerate(shown):
             sid = account['steam_id']
             current = int(sid) & 4294967295 == active
             invalid = account.get('result') == 'invalid'
             tile = ctk.CTkFrame(self.account_list, height=72, corner_radius=18, fg_color=self.ACTIVE_CARD if current else self.CARD, border_width=1, border_color='#8565a1' if current else self.EDGE)
-            tile.pack(fill='x', padx=8, pady=4)
+            tile.place(y=index * self.ROW_STEP + 4, relwidth=1)
             tile.grid_propagate(False)
-            tile.grid_anchor('w')
+            tile.grid_anchor('center')
+            tile.grid_rowconfigure((0, 1), weight=1, uniform='pair')
             tile.grid_columnconfigure(1, weight=1)
             self.tiles[sid] = tile
             effect = {'sid': sid, 'frame': tile, 'hover': False, 'value': 0.0, 'index': index, 'active': current, 'colors': None}
             self.card_effects.append(effect)
             picture = self.avatar_images.get(sid)
             name = ' '.join(str(account.get('name') or account.get('login') or sid).split())
-            avatar = ctk.CTkLabel(tile, text='' if picture else name[:1].upper(), image=picture, width=42, height=42, corner_radius=21, fg_color='transparent' if picture else '#604277', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 21, 'bold'))
+            avatar = ctk.CTkLabel(tile, text='' if picture else name[:1].upper(), image=picture, width=42, height=42, corner_radius=0 if picture else 12, fg_color='transparent' if picture else '#604277', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 21, 'bold'))
+            avatar.grid_propagate(False)
             avatar.grid(row=0, column=0, rowspan=2, padx=(14, 12), pady=8)
             self.avatar_labels[sid] = avatar
-            title_label = ctk.CTkLabel(tile, text=name[:38], height=22, anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 15, 'bold'))
-            title_label.grid(row=0, column=1, sticky='sew', pady=(11, 0))
-            detail_label = ctk.CTkLabel(tile, text=(account.get('login') or sid)[:38], height=19, anchor='w', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 11))
-            detail_label.grid(row=1, column=1, sticky='new', pady=(0, 12))
+            title_label = ctk.CTkLabel(tile, text=name[:38], width=1, height=22, anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 15, 'bold'))
+            title_label.grid_propagate(False)
+            title_label.grid(row=0, column=1, sticky='sew', pady=(0, 0))
+            detail_label = ctk.CTkLabel(tile, text=(account.get('login') or sid)[:38], width=1, height=19, anchor='w', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 11))
+            detail_label.grid_propagate(False)
+            detail_label.grid(row=1, column=1, sticky='new', pady=(1, 0))
             label = '●  Current' if current else 'Sign-in incomplete' if invalid else ''
-            state_label = ctk.CTkLabel(tile, text=label, width=136, height=26, corner_radius=13, fg_color='#193b37' if current else '#432539' if label else 'transparent', text_color='#b7e9c9' if current else '#e9a1b5', font=ctk.CTkFont(self.display_font, 11))
+            state_label = ctk.CTkLabel(tile, text=label, width=148, height=28, corner_radius=14, fg_color='#193b37' if current else '#432539' if label else 'transparent', text_color='#b7e9c9' if current else '#e9a1b5', font=ctk.CTkFont(self.display_font, 11))
             state_label.grid(row=0, column=2, rowspan=2, padx=8)
-            ctk.CTkButton(tile, text='Sign in', width=92, height=34, corner_radius=12, text_color='#e3d9ff', fg_color='#3a305a', hover_color='#594580', border_width=1, border_color='#554577', command=lambda selected=sid: self.account_action(selected)).grid(row=0, column=3, rowspan=2, padx=(8, 8))
+            ctk.CTkButton(tile, text='Sign in', width=96, height=34, corner_radius=14, text_color='#e3d9ff', fg_color='#3a305a', hover_color='#594580', border_width=1, border_color='#554577', command=lambda selected=sid: self.account_action(selected)).grid(row=0, column=3, rowspan=2, padx=(8, 8))
             pinned = bool(account.get('pinned'))
             ctk.CTkButton(tile, text='', image=self.pin_icons[pinned], width=34, height=34, corner_radius=11, fg_color='#51387a' if pinned else 'transparent', hover_color='#634595', command=lambda selected=sid: self.toggle_pin(selected)).grid(row=0, column=4, rowspan=2, padx=(0, 5))
-            ctk.CTkButton(tile, text='×', width=32, height=32, corner_radius=10, text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 18), fg_color='transparent', hover_color='#74445d', command=lambda selected=sid: self.account_action(selected, True)).grid(row=0, column=5, rowspan=2, padx=(0, 14))
+            ctk.CTkButton(tile, text='×', width=34, height=34, corner_radius=12, text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 18), fg_color='transparent', hover_color='#74445d', command=lambda selected=sid: self.account_action(selected, True)).grid(row=0, column=5, rowspan=2, padx=(0, 14))
             self.account_labels[sid] = (title_label, detail_label, state_label)
             self.request_avatar(sid)
 
@@ -1426,6 +1496,9 @@ class App(ctk.CTk):
                     self.messages.put(('result', ticket, (sid, 'error', 'Steam check error · ' + type(error).__name__)))
                 return
             if not validation_cancel.is_set():
+                if confirmed in (LOGIN_PROMPT, LOGIN_REJECTED):
+                    self.messages.put(('result', ticket, (sid, 'invalid', confirmed)))
+                    return
                 status = 'Success · account active in Steam' if confirmed else FAILED_LOGIN
                 if not confirmed and result.get('client') is not None:
                     code = result['client'].poll()
@@ -1484,6 +1557,8 @@ class App(ctk.CTk):
         viewport = self.account_list._parent_canvas
         top = viewport.winfo_rooty()
         bottom = top + viewport.winfo_height()
+        if self.pin_motion is not None:
+            self.animate_pin(now)
         hovered = self.hovered_tile()
         for effect in self.card_effects:
             tile = effect['frame']
@@ -1510,26 +1585,50 @@ class App(ctk.CTk):
             if changes:
                 tile.configure(**changes)
                 effect['colors'] = colors
-        if self.status_kind == 'progress':
-            color = self.blend('#72518c', '#d2a8eb', (math.sin(self.phase * 3) + 1) * 0.5)
-            if color != getattr(self, 'led_color', None):
-                self.status_led.configure(text_color=color)
-                self.led_color = color
+        self.draw_wave(now)
         self.animation_next += 1 / 60
         if self.animation_next < time.perf_counter():
             self.animation_next = time.perf_counter() + 1 / 60
         delay = max(1, math.ceil((self.animation_next - time.perf_counter()) * 1000))
         self.animation_job = self.after(delay, self.animate)
 
+    def prepare_wave(self, color, background):
+        from PIL import ImageTk
+        w, h = (int(self.status_led['width']), int(self.status_led['height']))
+        self.wave_bg = background
+        self.status_led.configure(bg=background)
+        self.wave = Image.new('RGB', (2 * w, 1))
+        for x in range(2 * w):
+            intensity = (0.5 - 0.5 * math.cos(2 * math.pi * x / w)) ** 2
+            shade = self.blend(self.blend(background, color, 0.28), color, intensity)
+            self.wave.putpixel((x, 0), tuple(bytes.fromhex(shade[1:])))
+        self.wave = self.wave.resize((2 * w, h))
+        mask = Image.new('L', (4 * w, 4 * h))
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, 4 * w - 1, 4 * h - 1), radius=2 * h, fill=255)
+        self.wave_mask = mask.resize((w, h), Image.Resampling.LANCZOS)
+        self.wave_photo = ImageTk.PhotoImage(Image.new('RGB', (w, h), background))
+        self.status_led.itemconfigure('wave', image=self.wave_photo)
+        self.wave_offset = None
+
+    def draw_wave(self, now):
+        w, h = self.wave_mask.size
+        offset = int(-now * w / (1.1 if self.status_kind == 'progress' or self.update_downloading else 3.2)) % w
+        if offset == self.wave_offset:
+            return
+        self.wave_offset = offset
+        frame = Image.new('RGB', (w, h), self.wave_bg)
+        frame.paste(self.wave.crop((offset, 0, offset + w, h)), (0, 0), self.wave_mask)
+        self.wave_photo.paste(frame)
+
     def set_status(self, text, kind='neutral'):
         colors = {'neutral': '#ccb4e6', 'progress': '#d4afff', 'success': '#9ce9bd', 'error': '#ff9bb2', 'invalid': '#ff9bb2', 'pending': '#dfc291'}
         color = colors[kind]
         self.status_kind = kind
         self.status.configure(text=text, text_color=color)
-        glyph = {'neutral': '✓', 'progress': '…', 'success': '✓', 'error': '!', 'invalid': '!', 'pending': '↓'}[kind]
-        self.status_led.configure(text=glyph, text_color=color, fg_color=self.blend(self.CARD, color, 0.16))
-        self.status_panel.configure(fg_color=self.blend(self.CARD, color, 0.05))
-        self.led_color = color
+        background = self.blend(self.CARD, color, 0.05)
+        self.status_panel.configure(fg_color=background)
+        self.prepare_wave(color, background)
+        self.draw_wave(time.perf_counter())
         self.status_panel.configure(border_color=self.blend(self.EDGE, color, 0.4))
         if kind in ('progress', 'success', 'error', 'invalid', 'pending'):
             try:
@@ -1667,9 +1766,15 @@ class App(ctk.CTk):
                         self.avatar_images[identifier] = ctk.CTkImage(light_image=payload, dark_image=payload, size=(42, 42))
                         label = self.avatar_labels.get(identifier)
                         if label is not None and label.winfo_exists():
-                            label.configure(image=self.avatar_images[identifier], text='', fg_color='transparent')
+                            label.configure(image=self.avatar_images[identifier], text='', corner_radius=0, fg_color='transparent')
+                    continue
+                if stage == 'release_found':
+                    self.update_checking = False
+                    self.update_downloading = True
+                    self.update_button.configure(text=f'Downloading {payload}…', state='disabled')
                     continue
                 if stage == 'update':
+                    self.update_downloading = False
                     version, path = payload
                     self.update_checking = False
                     self.update_ready = path
@@ -1681,7 +1786,13 @@ class App(ctk.CTk):
                     self.update_checking = False
                     self.update_button.configure(text='Check for updates', state='normal')
                     manual, error = payload
-                    if manual:
+                    downloading = self.update_downloading
+                    self.update_downloading = False
+                    if not error:
+                        self.last_checked = time.monotonic()
+                    if downloading and error:
+                        self.set_status('Could not download update', 'error')
+                    elif manual:
                         self.set_status('Could not check for updates' if error else 'Already up to date', 'error' if error else 'success')
                     continue
                 if identifier != self.ticket:

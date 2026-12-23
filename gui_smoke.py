@@ -89,13 +89,24 @@ def check():
             root.update()
             root.update()
             assert root.hovered_tile() is tile, str(widget)
-        tile = root.tiles[B]
+        tile = root.tiles[A]
+        original = dict(root.tiles)
+        start_y = tile.winfo_y()
         tile.grid_slaves(row=0, column=4)[0].invoke()
         root.update()
-        assert next(iter(root.tiles)) == B and store.load()['accounts'][B]['pinned']
+        assert next(iter(root.tiles)) == A and store.load()['accounts'][A]['pinned']
+        positions = []
+        end = time.monotonic() + 1
+        while root.pin_motion and time.monotonic() < end:
+            root.update()
+            positions.append(tile.winfo_y())
+            time.sleep(.01)
+        assert not root.pin_motion and root.tiles == original
+        assert len(set(positions)) >= 4 and tile.winfo_y() < start_y, positions
+        assert positions == sorted(positions, reverse=True), positions
         root.pin_filter.invoke()
-        assert list(root.tiles) == [B]
-        root.tiles[B].grid_slaves(row=0, column=4)[0].invoke()
+        assert list(root.tiles) == [A]
+        root.tiles[A].grid_slaves(row=0, column=4)[0].invoke()
         assert not root.tiles
         root.pin_filter.invoke()
         root.update()
@@ -123,12 +134,14 @@ def check():
             w, h = root.strip_mask.size
             return tuple(root.tk.call(str(root.strip_photo), 'get', w * i // 4, h // 2) for i in (1, 2, 3))
         start_color = strip_colors()
+        wave = root.wave_offset
         end = time.monotonic() + .2
         while time.monotonic() < end:
             root.update()
             time.sleep(.01)
+        assert root.wave_offset != wave
         assert strip_colors() != start_color, 'Notification gradient did not animate'
-        with patch('update_client.available_release', return_value=None):
+        with patch('update_client.available_release', return_value=None) as lookup:
             root.update_action()
             deadline = time.monotonic() + 2
             while root.update_checking and time.monotonic() < deadline:
@@ -137,10 +150,29 @@ def check():
             assert not root.update_checking
             assert root.status.cget('text') == 'Обновлений нет'
             assert root.update_button.cget('state') == 'normal'
+            root.update_action()
+            lookup.assert_called_once()
+        import threading
+        gate_download = threading.Event()
+        root.last_checked = -100.
+        with patch('update_client.available_release', return_value=('v9.0.0', 'url', 'hash')), patch(
+                'update_client.download_verified', side_effect=lambda release: gate_download.wait(3) and Path('sample')):
+            root.update_action()
+            deadline = time.monotonic() + 2
+            while root.update_checking and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.01)
+            assert root.update_downloading and 'Загрузка' in root.update_button.cget('text')
+            gate_download.set()
+            while root.update_downloading and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.01)
+            assert root.update_ready == Path('sample')
+        root.update_ready = None
         root.set_status('Готов к входу')
         from unittest.mock import patch
         from test_app import token
-        for confirmed, expected in ((True, 'Успешно'), (False, 'Аккаунт невалид · вход не завершён')):
+        for confirmed, expected in ((True, 'Успешно'), (False, 'Steam не подтвердил вход')):
             root.token.delete(0, 'end')
             root.token.insert(0, token())
             with patch('app.install_token', return_value={'steam_id': '76561198000000000', 'previous_pid': 0}), patch('app.wait_for_login', return_value=confirmed):
