@@ -146,3 +146,25 @@ class AccountTests(unittest.TestCase):
             with patch.object(app, 'steam_is_running', side_effect=OSError('unavailable')):
                 self.assertEqual(len(store.sync()), 1)
             self.assertEqual(store.path.read_bytes(), old)
+
+    def test_pins_survive_restart_and_metadata_sync(self):
+        with fixture() as (store, _, launch):
+            first, second = [x['steam_id'] for x in store.sync()]
+            original = store.path.read_bytes()
+            self.assertTrue(store.toggle_pin(second))
+            restarted = app.Accounts(store.root, store.state)
+            restarted.mark_result(second, 'success')
+            self.assertEqual([x['steam_id'] for x in restarted.sync()], [second, first])
+            self.assertFalse(restarted.toggle_pin(second))
+            self.assertEqual([x['steam_id'] for x in restarted.sync()], [first, second])
+            self.assertEqual(store.path.read_bytes(), original)
+            launch.assert_not_called()
+
+    def test_deleting_a_pin_removes_it(self):
+        with fixture() as (store, _, _):
+            store.sync()
+            store.toggle_pin(A)
+            store.change(A, remove=True)
+            self.assertNotIn(A, store.load()['accounts'])
+            with self.assertRaises(ValueError):
+                store.toggle_pin(A)

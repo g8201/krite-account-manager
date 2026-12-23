@@ -80,6 +80,26 @@ def check():
         root.token.delete(0, 'end')
         bounds(root)
         assert len(root.account_rows) == 2
+        # Exercise the actual nested widgets, including CTk's internal canvas.
+        root.tiles[A].update_idletasks()
+        tile = root.tiles[A]
+        for widget in (root.avatar_labels[A], *root.account_labels[A],
+                       *(tile.grid_slaves(row=0, column=i)[0] for i in (3, 4, 5))):
+            widget.event_generate('<Motion>', warp=True, x=widget.winfo_width()//2, y=widget.winfo_height()//2)
+            root.update()
+            root.update()
+            assert root.hovered_tile() is tile, str(widget)
+        tile = root.tiles[B]
+        tile.grid_slaves(row=0, column=4)[0].invoke()
+        root.update()
+        assert next(iter(root.tiles)) == B and store.load()['accounts'][B]['pinned']
+        root.pin_filter.invoke()
+        assert list(root.tiles) == [B]
+        root.tiles[B].grid_slaves(row=0, column=4)[0].invoke()
+        assert not root.tiles
+        root.pin_filter.invoke()
+        root.update()
+        assert len(root.tiles) == 2
         root.search.insert(0, 'second')
         root.render_accounts()
         assert root.account_count.cget('text').startswith('1 /')
@@ -298,6 +318,9 @@ def check():
         viewport = root.account_list._parent_canvas
         viewport.yview_moveto(0)
         root.update()
+        root.brand_icon.event_generate('<Motion>', warp=True, x=8, y=8)
+        root.update()
+        assert root.hovered_tile() is None
         cards = dict(root.tiles)
         hidden = [tile for tile in cards.values()
                   if tile.winfo_rooty() >= viewport.winfo_rooty() + viewport.winfo_height()]
@@ -320,7 +343,7 @@ def check():
             root.update()
         root.frame_intervals.clear()
         if root.card_effects:
-            root.card_effects[0]['hover'] = True
+            root.card_effects[0]['frame'].event_generate('<Motion>', warp=True, x=75, y=28)
         root.after(1600, root.quit)
         root.mainloop()
         intervals = sorted(root.frame_intervals)
@@ -328,7 +351,7 @@ def check():
             median = intervals[len(intervals) // 2]
             print(f'Animation callback cadence with {len(root.account_rows)} cards: median {1000 * median:.2f} ms, {1 / median:.1f} Hz on Linux test display')
         if root.card_effects:
-            root.card_effects[0]['hover'] = False
+            assert root.card_effects[0]['value'] > .8
         root.update()
         from PIL import ImageGrab
         ImageGrab.grab(bbox=(0, 0, root.winfo_width(), root.winfo_height()), xdisplay=os.environ['DISPLAY']).save('krite-preview.png')

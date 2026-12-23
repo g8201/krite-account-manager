@@ -2,6 +2,10 @@
 
 A Windows 11 account switcher with Russian and English desktop applications. It reads saved Steam account metadata, displays avatars, and prepares sign-in from a token supplied by the user. The purple interface has smooth cards and top-right desktop status notifications with an animated glowing progress indicator.
 
+Click the pin beside **Sign in** to keep an account at the top. **Pinned** filters the list, and search works within the filter. Pins are stored locally. Discord Rich Presence includes a **GitHub** button linking to this repository.
+
+Булавка справа от «Войти» закрепляет аккаунт в начале списка. Повторное нажатие снимает закрепление. Фильтр «Закреплённые» работает вместе с поиском. В активности Discord есть кнопка GitHub со ссылкой на проект.
+
 ## Install / Установка
 
 Download `krite-account-manager-setup.exe` from [Releases](https://github.com/g8201/krite-account-manager/releases). Choose English or Russian in the installer; the Start menu shortcut launches the corresponding application. The installed folder contains both `krite-account-manager.exe` (Russian) and `krite-account-manager-en.exe` (English).

@@ -23,13 +23,12 @@ class IntegrationTests(unittest.TestCase):
             self.assertTrue(app.wait_for_login(sid))
             watcher.close.assert_called_once()
 
-    def test_discord_payload_has_icon_but_no_links(self):
+    def test_discord_payload_has_icon_and_project_button(self):
         payload = app.discord_activity('123456789012345678', 'krite_icon', pid=42)
         activity = payload['args']['activity']
         self.assertEqual(activity['type'], 0)
         self.assertEqual(activity['assets']['large_image'], 'krite_icon')
-        self.assertNotIn('buttons', activity)
-        self.assertNotIn('http', json.dumps(payload))
+        self.assertEqual(activity['buttons'], [{'label': 'GitHub', 'url': 'https://github.com/g8201/krite-account-manager'}])
         self.assertEqual(payload['args']['pid'], 42)
 
     def test_discord_requires_owned_application_id(self):
@@ -37,12 +36,13 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 app.discord_activity(value)
 
-    def test_owned_app_icon_can_be_used_without_presence_links(self):
+    def test_owned_app_icon_preserves_project_button(self):
         app_id = '1584013978512920680'
         url = 'https://cdn.discordapp.com/app-icons/' + app_id + '/85c0f8a428478c614dd4d6ff5b997e64.png'
         activity = app.discord_activity(app_id, url)['args']['activity']
         self.assertEqual(activity['assets']['large_image'], url)
-        self.assertFalse({'buttons', 'details_url', 'state_url'} & set(activity))
+        self.assertEqual(activity['buttons'][0]['url'], 'https://github.com/g8201/krite-account-manager')
+        self.assertFalse({'details_url', 'state_url'} & set(activity))
         with self.assertRaises(ValueError):
             app.discord_activity(app_id, 'https://example.com/icon.png')
 

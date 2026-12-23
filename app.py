@@ -19,7 +19,8 @@ import struct
 import customtkinter as ctk
 import zlib
 from tkinter import messagebox
-from PIL import Image
+from PIL import Image, ImageDraw
+from update_client import REPOSITORY
 from io import BytesIO
 from html import unescape
 from urllib.parse import urlsplit, urlencode
@@ -665,8 +666,8 @@ class Accounts:
                 raise ValueError('Повреждена запись аккаунта в loginusers.vdf.')
             if not fields.get('accountname') and not fields.get('personaname'):
                 continue
-            last_result = state['accounts'].get(sid, {}).get('result', '')
-            state['accounts'][sid] = {'steam_id': sid, 'login': fields.get('accountname', ''), 'name': fields.get('personaname') or fields.get('accountname', sid), 'timestamp': fields.get('timestamp', '0'), 'remembered': fields.get('rememberpassword') == '1', 'result': last_result}
+            previous = state['accounts'].get(sid, {})
+            state['accounts'][sid] = {'steam_id': sid, 'login': fields.get('accountname', ''), 'name': fields.get('personaname') or fields.get('accountname', sid), 'timestamp': fields.get('timestamp', '0'), 'remembered': fields.get('rememberpassword') == '1', 'result': previous.get('result', ''), 'pinned': previous.get('pinned') is True}
         # Steam can restore a stale copy after a reboot. Never edit a live client file.
         stale = removed.intersection(users)
         if stale:
@@ -687,7 +688,17 @@ class Accounts:
             state['accounts'].pop(sid, None)
         if not self.state.exists() or self.load() != state:
             self.save(state)
-        return sorted(state['accounts'].values(), key=lambda account: (str(account.get('name', '')).casefold(), account['steam_id']))
+        return sorted(state['accounts'].values(), key=lambda account: (
+            not account.get('pinned', False), str(account.get('name', '')).casefold(), account['steam_id']))
+
+    def toggle_pin(self, sid):
+        state = self.load()
+        account = state['accounts'].get(sid)
+        if account is None or sid in state['removed']:
+            raise ValueError('Аккаунт не найден. Обновите список.')
+        account['pinned'] = not account.get('pinned', False)
+        self.save(state)
+        return account['pinned']
 
     def mark_result(self, sid, result):
         data = self.load()
@@ -804,7 +815,10 @@ def discord_activity(client_id, image_key='krite_icon', pid=None):
     app_icon = parsed.scheme == 'https' and parsed.netloc == 'cdn.discordapp.com' and re.fullmatch(r'/app-icons/' + re.escape(str(client_id)) + r'/(?:a_)?[0-9a-f]{32}\.png', parsed.path) and not parsed.query and not parsed.fragment
     if not asset_key and not app_icon:
         raise ValueError('Discord image asset is invalid')
-    return {'cmd': 'SET_ACTIVITY', 'args': {'pid': os.getpid() if pid is None else pid, 'activity': {'type': 0, 'assets': {'large_image': image_key, 'large_text': 'Krite Account Manager'}}}, 'nonce': str(time.time_ns())}
+    activity = {'type': 0, 'assets': {'large_image': image_key, 'large_text': 'Krite Account Manager'},
+                'buttons': [{'label': 'GitHub', 'url': 'https://github.com/' + REPOSITORY}]}
+    return {'cmd': 'SET_ACTIVITY', 'args': {'pid': os.getpid() if pid is None else pid,
+                                            'activity': activity}, 'nonce': str(time.time_ns())}
 
 
 class DiscordPipe:
@@ -1013,14 +1027,29 @@ def display_scale(dpi, width, height):
     return max(1.0, min(dpi / 96, (width - 100) / 1080, (height - 110) / 720))
 
 
+def pin_image(filled):
+    image = Image.new('RGBA', (96, 96))
+    draw = ImageDraw.Draw(image)
+    ink = '#e0ceff' if filled else '#b3abc9'
+    path = [(27, 14), (69, 14), (69, 21), (63, 24), (63, 45),
+            (75, 58), (75, 62), (21, 62), (21, 58), (33, 45),
+            (33, 24), (27, 21), (27, 14)]
+    if filled:
+        draw.polygon(path, fill=ink)
+    draw.line(path, fill=ink, width=6, joint='curve')
+    draw.line((48, 62, 48, 86), fill=ink, width=7)
+    image = image.rotate(-34, resample=Image.Resampling.BICUBIC)
+    return ctk.CTkImage(light_image=image, dark_image=image, size=(19, 19))
+
+
 class App(ctk.CTk):
-    BG = '#100f1c'
-    CARD = '#1c1a2e'
-    ACTIVE_CARD = '#2c2348'
-    CARD_HOVER = '#28243b'
-    EDGE = '#34304b'
+    BG = '#100e1b'
+    CARD = '#1b192b'
+    ACTIVE_CARD = '#30244d'
+    CARD_HOVER = '#362951'
+    EDGE = '#332e48'
     ACCENT = '#9574ec'
-    GLOW = '#c2a6ff'
+    GLOW = '#bb9aff'
     TEXT = '#f6f5ff'
     MUTED = '#b1aec8'
     WINDOW_OPACITY = .96
@@ -1063,6 +1092,8 @@ class App(ctk.CTk):
         self.token_open = False
         self.account_rows = []
         self.account_signature = None
+        self.pinned_only = False
+        self.pin_icons = (pin_image(False), pin_image(True))
         self.accounts = None
         self.avatar_images = {}
         self.avatar_labels = {}
@@ -1096,20 +1127,20 @@ class App(ctk.CTk):
 
         self.columnconfigure(0, weight=1)
         self.rowconfigure(2, weight=1)
-        header = ctk.CTkFrame(self, height=68, corner_radius=0, fg_color=self.BG)
+        header = ctk.CTkFrame(self, height=74, corner_radius=20, fg_color='#211c35', border_width=1, border_color='#393052')
         self.header_panel = header
-        header.grid(row=0, column=0, sticky='ew', padx=26, pady=(12, 8))
+        header.grid(row=0, column=0, sticky='ew', padx=26, pady=(18, 8))
         header.grid_propagate(False)
         header.columnconfigure(1, weight=1)
         brand = decode_avatar((asset_root / 'assets' / 'brand.png').read_bytes())
         self.brand_image = ctk.CTkImage(light_image=brand, dark_image=brand, size=(42, 42))
         self.brand_icon = ctk.CTkLabel(header, text='', image=self.brand_image, width=42, height=42)
-        self.brand_icon.grid(row=0, column=0, rowspan=2, padx=(0, 13), pady=12)
-        ctk.CTkLabel(header, text='Krite Account Manager', height=26, anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 20, 'bold')).grid(row=0, column=1, sticky='sew', pady=(10, 0))
+        self.brand_icon.grid(row=0, column=0, rowspan=2, padx=(16, 13), pady=16)
+        ctk.CTkLabel(header, text='Krite Account Manager', height=26, anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 20, 'bold')).grid(row=0, column=1, sticky='sew', pady=(13, 0))
         self.current_account = ctk.CTkLabel(header, text='Steam не запущен', height=20, anchor='w', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 11))
-        self.current_account.grid(row=1, column=1, sticky='new', pady=(0, 10))
+        self.current_account.grid(row=1, column=1, sticky='new', pady=(0, 13))
         self.add_button = ctk.CTkButton(header, text='+  Добавить аккаунт', width=174, height=38, corner_radius=12, fg_color='#7350d4', hover_color=self.ACCENT, font=ctk.CTkFont(self.display_font, 12, 'bold'), command=self.toggle_tokenbar)
-        self.add_button.grid(row=0, column=3, rowspan=2, padx=(10, 0))
+        self.add_button.grid(row=0, column=3, rowspan=2, padx=(10, 16))
         self.update_button = ctk.CTkButton(header, text='Проверить обновления', width=165, height=38,
                                            corner_radius=12, fg_color=self.CARD, border_width=1, border_color=self.EDGE, hover_color=self.CARD_HOVER,
                                            command=self.update_action)
@@ -1117,13 +1148,13 @@ class App(ctk.CTk):
 
         tools = ctk.CTkFrame(self, height=54, corner_radius=0, fg_color=self.BG)
         self.tools_panel = tools
-        tools.grid(row=1, column=0, sticky='ew', padx=26, pady=(0, 12))
+        tools.grid(row=1, column=0, sticky='ew', padx=30, pady=(0, 4))
         tools.grid_propagate(False)
         tools.columnconfigure(2, weight=1)
         ctk.CTkLabel(tools, text='Аккаунты', text_color=self.TEXT,
                      font=ctk.CTkFont(self.display_font, 18, 'bold')).grid(row=0, column=0, sticky='w')
         self.search = ctk.CTkEntry(tools, placeholder_text='Поиск аккаунта', height=38, corner_radius=11, fg_color='#191725', border_color='#39344e', border_width=1)
-        self.search.configure(width=275, placeholder_text_color=self.MUTED)
+        self.search.configure(width=238, placeholder_text_color=self.MUTED)
         self.search.grid(row=0, column=3, sticky='e', padx=(14, 10), pady=8)
         self.search.bind('<KeyRelease>', lambda event: self.render_accounts())
         self.search.bind('<Control-KeyPress>', lambda event: self.clipboard_event(event, self.search), add='+')
@@ -1132,8 +1163,13 @@ class App(ctk.CTk):
         self.account_count.grid(row=0, column=1, padx=(10, 0))
         ctk.CTkButton(tools, text='Обновить', width=95, height=36, corner_radius=11, fg_color='#302b46', hover_color='#453b64', command=lambda: self.refresh_accounts(reload_avatars=True)).grid(row=0, column=4)
 
+        self.pin_filter = ctk.CTkButton(tools, text='Закреплённые', image=self.pin_icons[0],
+                                        width=148, height=34, corner_radius=13, fg_color=self.CARD,
+                                        hover_color='#463961', text_color='#d5cced',
+                                        command=self.filter_pins)
+        self.pin_filter.grid(row=0, column=2, sticky='w', padx=(14, 0))
         self.account_list = ctk.CTkScrollableFrame(self, fg_color='transparent', scrollbar_button_color='#403853', scrollbar_button_hover_color='#a57bc4')
-        self.account_list.grid(row=2, column=0, sticky='nsew', padx=19, pady=(0, 12))
+        self.account_list.grid(row=2, column=0, sticky='nsew', padx=(12, 19), pady=(0, 12))
 
         self.token_bar = ctk.CTkFrame(self, corner_radius=17, fg_color=self.CARD, border_width=1, border_color=self.EDGE)
         self.token_bar.grid(row=3, column=0, sticky='ew', padx=26, pady=(0, 12))
@@ -1291,7 +1327,7 @@ class App(ctk.CTk):
                 active = active_session()[1]
             except Exception:
                 active = 0
-            signature = (tuple(row['steam_id'] for row in self.account_rows), active)
+            signature = (tuple((row['steam_id'], row.get('pinned', False)) for row in self.account_rows), active)
             if self.account_signature is None or signature[0] != self.account_signature[0]:
                 self.account_signature = signature
                 self.render_accounts(active)
@@ -1326,6 +1362,27 @@ class App(ctk.CTk):
         except Exception as error:
             self.account_count.configure(text=str(error)[:80] if isinstance(error, ValueError) else 'Steam недоступен')
 
+    def filter_pins(self):
+        self.pinned_only = not self.pinned_only
+        self.pin_filter.configure(image=self.pin_icons[self.pinned_only],
+                                  fg_color='#543a84' if self.pinned_only else self.CARD)
+        self.render_accounts()
+        self.account_list._parent_canvas.yview_moveto(0)
+
+    def toggle_pin(self, sid):
+        if self.busy or self.accounts is None:
+            self.set_status('Дождитесь завершения операции', 'pending')
+            return
+        try:
+            pinned = self.accounts.toggle_pin(sid)
+        except (OSError, ValueError):
+            self.set_status('Не удалось сохранить закрепление', 'error')
+            return
+        self.refresh_accounts()
+        if pinned:
+            self.account_list._parent_canvas.yview_moveto(0)
+        self.set_status('Аккаунт закреплён' if pinned else 'Аккаунт откреплён')
+
     def render_accounts(self, active=None):
         if not hasattr(self, 'account_list'):
             return
@@ -1337,16 +1394,19 @@ class App(ctk.CTk):
         self.tiles = {}
         self.account_labels = {}
         query = self.search.get().strip().casefold()
-        shown = [row for row in self.account_rows if query in ' '.join(str(row.get(key, '')) for key in ('name', 'login', 'steam_id')).casefold()]
+        shown = [row for row in self.account_rows if (not self.pinned_only or row.get('pinned')) and query in ' '.join(str(row.get(key, '')) for key in ('name', 'login', 'steam_id')).casefold()]
         self.account_count.configure(text=f'{len(shown)} / {len(self.account_rows)}')
         if not shown:
-            ctk.CTkLabel(self.account_list, text='Нет сохранённых аккаунтов' if not self.account_rows else 'Ничего не найдено', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 16)).pack(pady=60)
+            empty = 'Нет сохранённых аккаунтов' if not self.account_rows else 'Ничего не найдено'
+            if self.pinned_only and not query:
+                empty = 'Нажмите на булавку рядом с «Войти», чтобы закрепить аккаунт'
+            ctk.CTkLabel(self.account_list, text=empty, text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 16)).pack(pady=60)
         for index, account in enumerate(shown):
             sid = account['steam_id']
             current = (int(sid) & 0xffffffff) == active
             invalid = account.get('result') == 'invalid'
-            tile = ctk.CTkFrame(self.account_list, height=68, corner_radius=18, fg_color=self.ACTIVE_CARD if current else self.CARD, border_width=1, border_color='#8565a1' if current else self.EDGE)
-            tile.pack(fill='x', padx=8, pady=3)
+            tile = ctk.CTkFrame(self.account_list, height=72, corner_radius=18, fg_color=self.ACTIVE_CARD if current else self.CARD, border_width=1, border_color='#8565a1' if current else self.EDGE)
+            tile.pack(fill='x', padx=8, pady=4)
             tile.grid_propagate(False)
             tile.grid_anchor('w')
             tile.grid_columnconfigure(1, weight=1)
@@ -1365,13 +1425,26 @@ class App(ctk.CTk):
             label = '●  Сейчас' if current else 'Вход не завершён' if invalid else ''
             state_label = ctk.CTkLabel(tile, text=label, width=136, height=26, corner_radius=13, fg_color='#193b37' if current else '#432539' if label else 'transparent', text_color='#b7e9c9' if current else '#e9a1b5', font=ctk.CTkFont(self.display_font, 11))
             state_label.grid(row=0, column=2, rowspan=2, padx=8)
-            ctk.CTkButton(tile, text='Войти', width=88, height=32, corner_radius=10, text_color='#e3d9ff', fg_color='#3a305a', hover_color='#594580', border_width=1, border_color='#554577', command=lambda selected=sid: self.account_action(selected)).grid(row=0, column=3, rowspan=2, padx=(8, 8))
-            ctk.CTkButton(tile, text='×', width=32, height=32, corner_radius=10, text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 18), fg_color='transparent', hover_color='#74445d', command=lambda selected=sid: self.account_action(selected, True)).grid(row=0, column=4, rowspan=2, padx=(0, 16))
+            ctk.CTkButton(tile, text='Войти', width=92, height=34, corner_radius=12, text_color='#e3d9ff', fg_color='#3a305a', hover_color='#594580', border_width=1, border_color='#554577', command=lambda selected=sid: self.account_action(selected)).grid(row=0, column=3, rowspan=2, padx=(8, 8))
+            pinned = bool(account.get('pinned'))
+            ctk.CTkButton(tile, text='', image=self.pin_icons[pinned], width=34, height=34,
+                          corner_radius=11, fg_color='#51387a' if pinned else 'transparent',
+                          hover_color='#634595', command=lambda selected=sid: self.toggle_pin(selected)
+                          ).grid(row=0, column=4, rowspan=2, padx=(0, 5))
+            ctk.CTkButton(tile, text='×', width=32, height=32, corner_radius=10, text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 18), fg_color='transparent', hover_color='#74445d', command=lambda selected=sid: self.account_action(selected, True)).grid(row=0, column=5, rowspan=2, padx=(0, 14))
             self.account_labels[sid] = (title_label, detail_label, state_label)
             self.request_avatar(sid)
-            for widget in (tile, avatar):
-                widget.bind('<Enter>', lambda event, fx=effect: fx.update(hover=True), add='+')
-                widget.bind('<Leave>', lambda event, fx=effect: fx.update(hover=False), add='+')
+
+    def hovered_tile(self):
+        # Resolve the widget under the pointer once, including nested Tk labels and canvases.
+        x, y = self.winfo_pointerxy()
+        try:
+            widget = self.winfo_containing(x, y)
+        except (KeyError, tk.TclError):
+            return None
+        while widget is not None and widget.master is not self.account_list:
+            widget = widget.master
+        return widget
 
     def account_action(self, sid, remove=False):
         if self.accounts is None:
@@ -1488,13 +1561,17 @@ class App(ctk.CTk):
         viewport = self.account_list._parent_canvas
         top = viewport.winfo_rooty()
         bottom = top + viewport.winfo_height()
+        hovered = self.hovered_tile()
         for effect in self.card_effects:
             tile = effect['frame']
+            effect['hover'] = hovered is tile
             y = tile.winfo_rooty()
-            if y + tile.winfo_height() < top or y > bottom:
+            if (y + tile.winfo_height() < top or y > bottom) and effect['value'] == 0:
                 continue
             hover = 1 if effect['hover'] else 0
             effect['value'] += (hover - effect['value']) * easing
+            if abs(hover - effect['value']) < .005:
+                effect['value'] = hover
             pulse = (math.sin(self.phase + effect['index'] * .9) + 1) * .5
             base_border = self.ACCENT if effect['active'] else self.EDGE
             pulse_color = self.GLOW

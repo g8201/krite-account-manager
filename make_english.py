@@ -3,6 +3,12 @@ import ast
 from pathlib import Path
 
 TRANSLATIONS = {
+    'Закреплённые': 'Pinned',
+    'Дождитесь завершения операции': 'Wait for the current operation to finish',
+    'Не удалось сохранить закрепление': 'Could not save pin settings',
+    'Аккаунт закреплён': 'Account pinned',
+    'Аккаунт откреплён': 'Account unpinned',
+    'Нажмите на булавку рядом с «Войти», чтобы закрепить аккаунт': 'Click the pin beside Sign in to pin an account',
     'Удалить аккаунт?': 'Remove account?',
     'Steam закроется. Аккаунт исчезнет из списков\nKrite и Steam на этом компьютере.': 'Steam will close. This account will be removed\nfrom Krite and Steam on this computer.',
     'Дождитесь завершения входа': 'Wait for sign-in to finish',
