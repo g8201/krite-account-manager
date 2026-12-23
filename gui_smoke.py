@@ -98,12 +98,13 @@ def check():
         assert not hasattr(root, 'glow_slider')
         assert root.update_button.cget('text') == 'Проверить обновления'
         root.set_status('Подготавливаю вход…', 'progress')
-        start_knob = root.toast_track.coords('thumb')
+        assert all(root.toast_track.type(item) != 'oval' for item in root.toast_track.find_all())
+        start_color = root.toast_track.itemcget(root.toast_segments[20], 'fill')
         end = time.monotonic() + .2
         while time.monotonic() < end:
             root.update()
             time.sleep(.01)
-        assert root.toast_track.coords('thumb') != start_knob, 'Notification slider did not animate'
+        assert root.toast_track.itemcget(root.toast_segments[20], 'fill') != start_color, 'Notification gradient did not animate'
         with patch('update_client.available_release', return_value=None):
             root.update_action()
             deadline = time.monotonic() + 2

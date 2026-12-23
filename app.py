@@ -1460,12 +1460,15 @@ class App(ctk.CTk):
 
     def show_toast(self, text, kind, color):
         if self.toast is None:
-            self.toast = tk.Toplevel(self, bg=self.BG)
+            self.toast_mask = '#010203'
+            self.toast = tk.Toplevel(self, bg=self.toast_mask)
             self.toast.withdraw()
             self.toast.overrideredirect(True)
             self.toast.attributes('-topmost', True)
+            if sys.platform == 'win32':
+                self.toast.attributes('-transparentcolor', self.toast_mask)
             panel = ctk.CTkFrame(self.toast, corner_radius=24, fg_color='#28242f',
-                                 border_width=1, border_color='#62536e')
+                                 bg_color=self.toast_mask, border_width=1, border_color='#62536e')
             panel.pack(fill='both', expand=True)
             self.toast_panel = panel
             body = ctk.CTkFrame(panel, fg_color='transparent')
@@ -1489,14 +1492,11 @@ class App(ctk.CTk):
             self.toast_track = tk.Canvas(panel, width=316, height=18, bg='#28242f',
                                          highlightthickness=0, borderwidth=0)
             self.toast_track.pack(fill='x', padx=16, pady=(1, 10))
-            self.toast_track.create_line(10, 9, 306, 9, fill='#514958', width=5,
+            self.toast_track.create_line(10, 9, 306, 9, fill='#514958', width=8,
                                          capstyle='round', tags='track')
-            self.toast_track.create_line(10, 9, 10, 9, fill='#6e607b', width=10,
-                                         capstyle='round', tags='halo')
-            self.toast_track.create_line(10, 9, 10, 9, fill='#bba7cc', width=4,
-                                         capstyle='round', tags='fill')
-            self.toast_track.create_oval(0, 0, 18, 18, fill='#71627f', outline='', tags='thumb_halo')
-            self.toast_track.create_oval(4, 4, 14, 14, fill='#e7d8f3', outline='', tags='thumb')
+            self.toast_segments = [self.toast_track.create_line(10, 9, 10, 9, fill='#b9a2c9',
+                                    width=5, capstyle='round' if i in (0, 47) else 'butt')
+                                   for i in range(48)]
             self.toast_progress_value = 0.0
         if self.toast_text == (text, kind) and self.toast.winfo_viewable():
             return
@@ -1554,19 +1554,18 @@ class App(ctk.CTk):
         track = self.toast_track
         scale = self.toast_scale
         start, mid, end = 10 * scale, 9 * scale, width - 52 * scale
-        knob = start + max(0, end - start) * progress
+        filled = start + max(0, end - start) * progress
         track.coords('track', start, mid, end, mid)
-        track.coords('halo', start, mid, knob, mid)
-        track.coords('fill', start, mid, knob, mid)
-        track.coords('thumb_halo', knob - 10 * scale, 0, knob + 10 * scale, 18 * scale)
-        track.coords('thumb', knob - 5 * scale, 4 * scale, knob + 5 * scale, 14 * scale)
-        track.itemconfigure('track', width=5 * scale)
-        track.itemconfigure('halo', width=10 * scale,
-                            fill=self.blend('#514958', self.toast_color, .24 + .12 * pulse))
-        track.itemconfigure('fill', width=4 * scale,
-                            fill=self.blend('#a893bc', '#d2bde6', .32 + .32 * pulse))
-        track.itemconfigure('thumb_halo', fill=self.blend('#6e5f7c', self.toast_color, .32 + .18 * pulse))
-        track.itemconfigure('thumb', fill=self.blend('#d9c6e8', '#f4e8fb', .2 * pulse))
+        track.itemconfigure('track', width=8 * scale)
+        for i, segment in enumerate(self.toast_segments):
+            x0 = start + (filled - start) * i / 48
+            x1 = start + (filled - start) * (i + 1) / 48
+            wave = (math.sin(now * 3.2 - i * .23) + 1) * .5
+            base = self.blend('#816b91', '#d7bfdc', .18 + .7 * wave)
+            shade = self.blend(base, '#aeb8db', .16 * (1 - wave))
+            track.coords(segment, x0, mid, x1, mid)
+            track.itemconfigure(segment, width=5 * scale, fill=shade,
+                                state='normal' if progress > .015 else 'hidden')
         self.toast.wm_geometry(f'{width}x{height}+{x + round((1 - visible) * 22)}+{y}')
         self.toast.attributes('-alpha', round(.94 * visible, 3))
         self.toast_job = self.after(16, self.animate_toast)
