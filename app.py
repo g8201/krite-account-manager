@@ -752,18 +752,19 @@ class Accounts:
                 'client': None if remove else process}
 
 
-def ensure_client_started(process, executable, cancel):
-    # The bootstrapper may hand off to another Steam process during an update.
-    def running():
-        output = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq steam.exe', '/FO', 'CSV', '/NH'],
-                                capture_output=True, creationflags=0x08000000, check=True, timeout=5).stdout
-        return b'"steam.exe"' in output.lower()
-
-    if cancel.wait(1.8) or process.poll() is None or running() or cancel.is_set():
-        return
-    os.startfile(str(executable), cwd=str(executable.parent))
-    if not cancel.wait(3) and not running():
-        raise ValueError(f'Steam не запустился · код завершения {process.returncode}')
+def client_failure_status(process):
+    if process is None:
+        return FAILED_LOGIN
+    try:
+        code = process.poll()
+        if code is not None:
+            tasks = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq steam.exe', '/FO', 'CSV', '/NH'],
+                                   capture_output=True, creationflags=0x08000000, check=True, timeout=3)
+            if b'"steam.exe"' not in tasks.stdout.lower():
+                return f'Steam завершился · код {code}'
+        return 'Steam запущен · вход не подтверждён'
+    except (OSError, subprocess.SubprocessError):
+        return FAILED_LOGIN
 
 
 def discord_activity(client_id, image_key='krite_icon', pid=None):
@@ -1357,18 +1358,11 @@ class App(ctk.CTk):
                 self.messages.put(('result', ticket, (None, 'success', 'Аккаунт удалён из списка')))
                 return
             try:
-                if token is None and sys.platform == 'win32' and result.get('client') is not None:
-                    try:
-                        ensure_client_started(result['client'], self.accounts.root / 'steam.exe', validation_cancel)
-                    except (ValueError, OSError, subprocess.SubprocessError) as error:
-                        if not validation_cancel.is_set():
-                            self.messages.put(('result', ticket, (sid, 'error', preparation_error(error))))
-                        return
                 confirmed = wait_for_login(sid, result['previous_pid'], validation_cancel, timeout=12)
             except Exception:
                 confirmed = False
             if not validation_cancel.is_set():
-                status = 'Успешно · аккаунт активен в Steam' if confirmed else FAILED_LOGIN
+                status = 'Успешно · аккаунт активен в Steam' if confirmed else client_failure_status(result.get('client'))
                 if confirmed and result.get('warning'):
                     status += ' · ' + result['warning']
                 self.messages.put(('result', ticket, (sid, 'success' if confirmed else 'invalid', status)))
