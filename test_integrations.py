@@ -7,14 +7,28 @@ import app
 
 
 class IntegrationTests(unittest.TestCase):
-    def test_detected_login_window_finishes_without_waiting(self):
-        watcher = Mock()
-        watcher.detected.return_value = True
-        watcher.rejected.return_value = False
-        with patch('app.LoginWindowWatch', return_value=watcher), patch('app.active_session') as active:
-            self.assertEqual(app.wait_for_login('76561198000000000'), app.LOGIN_PROMPT)
-            active.assert_not_called()
-            watcher.close.assert_called_once()
+    def test_temporary_prompt_does_not_override_success(self):
+        sid = '76561198000000000'
+        active = (42, int(sid) & 0xffffffff)
+        for rejected in (False, True):
+            watcher = Mock()
+            watcher.detected.return_value = True
+            watcher.rejected.return_value = rejected
+            with patch('app.LoginWindowWatch', return_value=watcher), \
+                 patch('app.active_session', side_effect=[(0, 0), active, active]), \
+                 patch('app.process_is_steam', return_value=True), patch('app.time.sleep'):
+                self.assertIs(app.wait_for_login(sid), True)
+                watcher.close.assert_called_once()
+
+    def test_window_hint_is_only_used_at_timeout(self):
+        for rejected, expected in ((False, app.LOGIN_PROMPT), (True, app.LOGIN_REJECTED)):
+            watcher = Mock()
+            watcher.detected.return_value = True
+            watcher.rejected.return_value = rejected
+            with patch('app.time.monotonic', side_effect=[0, 1, 4, 11, 12]), \
+                 patch('app.active_session', return_value=(0, 0)) as active, patch('app.time.sleep'):
+                self.assertEqual(app.monitor_login('76561198000000000', watcher=watcher), expected)
+                self.assertEqual(active.call_count, 3)
 
     def test_watcher_is_closed_after_success(self):
         watcher = Mock()

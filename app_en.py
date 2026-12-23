@@ -33,7 +33,7 @@ except ImportError:
     VERSION = '1.0.0'
 LANGUAGE = 'en'
 FAILED_LOGIN = 'Steam sign-in confirmation timed out'
-LOGIN_PROMPT = 'Steam sign-in error · incorrect details'
+LOGIN_PROMPT = 'Sign-in unconfirmed · check the Steam window'
 LOGIN_REJECTED = 'Incorrect account details · sign-in incomplete'
 
 def clipboard_shortcut(event, platform=None):
@@ -367,8 +367,6 @@ def monitor_login(steam_id, previous_pid=0, cancel=None, timeout=12, watcher=Non
     while time.monotonic() < deadline:
         if cancel is not None and cancel.is_set():
             return False
-        if watcher is not None and watcher.detected():
-            return LOGIN_REJECTED if watcher.rejected() else LOGIN_PROMPT
         pid, user = active_session()
         if pid > 0 and pid != previous_pid and (user == expected):
             if process_is_steam(pid):
@@ -380,9 +378,13 @@ def monitor_login(steam_id, previous_pid=0, cancel=None, timeout=12, watcher=Non
         else:
             confirmed = None
         if cancel is not None:
-            cancel.wait(0.06 if watcher is not None else 0.25)
+            cancel.wait(0.25)
         else:
             time.sleep(0.25)
+    if cancel is not None and cancel.is_set():
+        return False
+    if watcher is not None and watcher.detected():
+        return LOGIN_REJECTED if watcher.rejected() else LOGIN_PROMPT
     return False
 
 def disable_chooser(document):
@@ -1525,7 +1527,8 @@ class App(ctk.CTk):
                 return
             if not validation_cancel.is_set():
                 if confirmed in (LOGIN_PROMPT, LOGIN_REJECTED):
-                    self.messages.put(('result', ticket, (sid, 'invalid', confirmed)))
+                    kind = 'invalid' if confirmed == LOGIN_REJECTED else 'pending'
+                    self.messages.put(('result', ticket, (sid, kind, confirmed)))
                     return
                 status = 'Success · account active in Steam' if confirmed else FAILED_LOGIN
                 if not confirmed and result.get('client') is not None:
@@ -1533,7 +1536,7 @@ class App(ctk.CTk):
                     status = 'Steam running · sign-in unconfirmed' if code is None else f'Steam launcher exited · code {code}'
                 if confirmed and result.get('warning'):
                     status += ' · ' + result['warning']
-                self.messages.put(('result', ticket, (sid, 'success' if confirmed else 'invalid', status)))
+                self.messages.put(('result', ticket, (sid, 'success' if confirmed else 'pending', status)))
         threading.Thread(target=worker, daemon=False).start()
 
     def request_avatar(self, sid, force=False):
@@ -1724,11 +1727,9 @@ class App(ctk.CTk):
         self.toast_kind = kind
         self.toast_color = color
         self.toast_title.configure(text={'progress': 'Steam sign-in', 'success': 'Done', 'error': 'Sign-in error', 'invalid': 'Sign-in incomplete', 'pending': 'Waiting'}[kind], text_color=self.TEXT)
-        if text == LOGIN_PROMPT:
-            self.toast_title.configure(text='Steam sign-in error', text_color=color)
-            self.toast_detail.configure(text='Incorrect details · Steam requested sign-in')
-        else:
-            self.toast_detail.configure(text=text[:180])
+        if text in (LOGIN_PROMPT, FAILED_LOGIN):
+            self.toast_title.configure(text='Steam sign-in')
+        self.toast_detail.configure(text=text[:180])
         checking = text == 'Checking account…'
         meta = {'success': 'OK', 'invalid': '!', 'error': '!', 'pending': '…', 'progress': '2 / 3' if checking else '1 / 3'}[kind]
         self.toast_meta.configure(text=meta, text_color=color, fg_color=self.blend(self.CARD, color, 0.13))

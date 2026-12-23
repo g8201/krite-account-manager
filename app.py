@@ -34,7 +34,7 @@ except ImportError:
 LANGUAGE = 'ru'
 
 FAILED_LOGIN = 'Steam не подтвердил вход · время ожидания истекло'
-LOGIN_PROMPT = 'Ошибка входа в Steam · неверные данные'
+LOGIN_PROMPT = 'Вход не подтверждён · проверьте окно Steam'
 LOGIN_REJECTED = 'Неверные данные аккаунта · вход не завершён'
 
 
@@ -389,8 +389,6 @@ def monitor_login(steam_id, previous_pid=0, cancel=None, timeout=12, watcher=Non
     while time.monotonic() < deadline:
         if cancel is not None and cancel.is_set():
             return False
-        if watcher is not None and watcher.detected():
-            return LOGIN_REJECTED if watcher.rejected() else LOGIN_PROMPT
         pid, user = active_session()
         if pid > 0 and pid != previous_pid and user == expected:
             if process_is_steam(pid):
@@ -402,9 +400,15 @@ def monitor_login(steam_id, previous_pid=0, cancel=None, timeout=12, watcher=Non
         else:
             confirmed = None
         if cancel is not None:
-            cancel.wait(.06 if watcher is not None else .25)
+            cancel.wait(.25)
         else:
             time.sleep(.25)
+    # A sign-in window may flash during a successful startup. Only use its
+    # message after the full confirmation period, never as an early failure.
+    if cancel is not None and cancel.is_set():
+        return False
+    if watcher is not None and watcher.detected():
+        return LOGIN_REJECTED if watcher.rejected() else LOGIN_PROMPT
     return False
 
 
@@ -1604,7 +1608,8 @@ class App(ctk.CTk):
                 return
             if not validation_cancel.is_set():
                 if confirmed in (LOGIN_PROMPT, LOGIN_REJECTED):
-                    self.messages.put(('result', ticket, (sid, 'invalid', confirmed)))
+                    kind = 'invalid' if confirmed == LOGIN_REJECTED else 'pending'
+                    self.messages.put(('result', ticket, (sid, kind, confirmed)))
                     return
                 status = 'Успешно · аккаунт активен в Steam' if confirmed else FAILED_LOGIN
                 if not confirmed and result.get('client') is not None:
@@ -1613,7 +1618,7 @@ class App(ctk.CTk):
                               f'Процесс запуска Steam завершён · код {code}')
                 if confirmed and result.get('warning'):
                     status += ' · ' + result['warning']
-                self.messages.put(('result', ticket, (sid, 'success' if confirmed else 'invalid', status)))
+                self.messages.put(('result', ticket, (sid, 'success' if confirmed else 'pending', status)))
         threading.Thread(target=worker, daemon=False).start()
 
     def request_avatar(self, sid, force=False):
@@ -1817,11 +1822,9 @@ class App(ctk.CTk):
         self.toast_title.configure(text={'progress': 'Вход в Steam', 'success': 'Готово',
                                          'error': 'Ошибка входа', 'invalid': 'Вход не завершён',
                                          'pending': 'Ожидание'}[kind], text_color=self.TEXT)
-        if text == LOGIN_PROMPT:
-            self.toast_title.configure(text='Ошибка входа в Steam', text_color=color)
-            self.toast_detail.configure(text='Неверные данные · Steam запросил вход')
-        else:
-            self.toast_detail.configure(text=text[:180])
+        if text in (LOGIN_PROMPT, FAILED_LOGIN):
+            self.toast_title.configure(text='Вход в Steam')
+        self.toast_detail.configure(text=text[:180])
         checking = text == 'Проверяю аккаунт…'
         meta = {'success': 'OK', 'invalid': '!', 'error': '!', 'pending': '…',
                 'progress': '2 / 3' if checking else '1 / 3'}[kind]

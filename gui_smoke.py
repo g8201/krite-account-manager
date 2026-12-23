@@ -145,10 +145,10 @@ def check():
         assert root.wave_offset != wave
         assert strip_colors() != start_color, 'Notification gradient did not animate'
         from app import LOGIN_PROMPT
-        root.set_status(LOGIN_PROMPT, 'invalid')
+        root.set_status(LOGIN_PROMPT, 'pending')
         root.update()
-        assert root.toast_title.cget('text') == 'Ошибка входа в Steam'
-        assert 'Неверные данные' in root.toast_detail.cget('text')
+        assert root.toast_title.cget('text') == 'Вход в Steam'
+        assert root.toast_detail.cget('text') == LOGIN_PROMPT
         assert root.toast_until is not None
         with patch('update_client.available_release', return_value=None) as lookup:
             root.update_action()
@@ -193,10 +193,10 @@ def check():
                 assert not root.busy
                 assert expected in root.status.cget('text'), root.status.cget('text')
                 assert root.toast_detail.cget('text') == root.status.cget('text')[:180]
-                assert root.toast_title.cget('text') == ('Готово' if confirmed else 'Вход не завершён')
+                assert root.toast_title.cget('text') == ('Готово' if confirmed else 'Вход в Steam')
                 assert root.enter.cget('state') == 'normal'
                 if not confirmed:
-                    assert store.load()['accounts'][A]['result'] == 'invalid'
+                    assert store.load()['accounts'][A]['result'] == 'pending'
         root.token.delete(0, 'end')
         root.token.insert(0, token())
         with patch('app.install_token', side_effect=ValueError('Тестовая ошибка')):
@@ -220,6 +220,18 @@ def check():
                 import faulthandler
                 faulthandler.dump_traceback()
             assert predicate(), (root.busy, root.status.cget('text'), root.ticket, root.next_request)
+        # The Steam form can briefly appear while an existing session opens.
+        with patch('app.LoginWindowWatch') as watch, patch('app.process_is_steam', return_value=True), \
+             patch('app.active_session', return_value=(42, int(A) & 0xffffffff)), \
+             patch.object(store, 'change', return_value={'previous_pid': 9}), \
+             patch.object(root, 'set_status', wraps=root.set_status) as statuses:
+            watch.return_value.detected.return_value = True
+            watch.return_value.rejected.return_value = False
+            root.account_action(A)
+            pump(lambda: root.opening_sid is None)
+            assert root.status_kind == 'success' and root.toast_title.cget('text') == 'Готово'
+            assert store.load()['accounts'][A]['result'] == 'success'
+            assert all(call.args[1] not in ('invalid', 'error') for call in statuses.call_args_list if len(call.args) > 1)
         def waiting(sid, previous, cancel, timeout=12):
             checks.append((sid, cancel))
             if sid == A:

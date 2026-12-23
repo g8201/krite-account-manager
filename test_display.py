@@ -55,10 +55,10 @@ def measure_pin():
                 print('Krite pin timing: %.1f Hz, max gap %.1f ms' % (
                     (len(times)-1)/(times[-1]-times[0]),
                     max(b-a for a,b in zip(times,times[1:]))*1000), flush=True)
-            root.set_status(app.LOGIN_PROMPT, 'invalid')
+            root.set_status(app.LOGIN_PROMPT, 'pending')
             root.after(350, root.quit)
             root.mainloop()
-            assert root.toast.winfo_viewable() and root.toast_title.cget('text') == 'Ошибка входа в Steam'
+            assert root.toast.winfo_viewable() and root.toast_title.cget('text') == 'Вход в Steam'
             assert not errors, errors
         finally:
             root.close()
