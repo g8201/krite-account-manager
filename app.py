@@ -266,10 +266,36 @@ def steam_is_running():
     return b'"steam.exe"' in processes or b'"steamwebhelper.exe"' in processes
 
 
+_launch_lock = threading.Lock()
+
+
+def launch_external(executable, *args):
+    command = [str(executable), *args]
+    if sys.platform != 'win32' or not getattr(sys, 'frozen', False):
+        return subprocess.Popen(command, cwd=executable.parent)
+    # PyInstaller's DLL search directory is inherited by Windows child processes.
+    bundle = os.path.normcase(os.path.abspath(sys._MEIPASS))
+    env = os.environ.copy()
+    env['PATH'] = os.pathsep.join(
+        entry for entry in env.get('PATH', '').split(os.pathsep)
+        if entry and not (os.path.normcase(os.path.abspath(entry.strip('"'))) + os.sep).startswith(bundle + os.sep))
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    set_dir = kernel.SetDllDirectoryW
+    set_dir.argtypes = [wintypes.LPCWSTR]
+    set_dir.restype = wintypes.BOOL
+    with _launch_lock:
+        if not set_dir(None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            return subprocess.Popen(command, cwd=executable.parent, env=env)
+        finally:
+            set_dir(sys._MEIPASS)
+
+
 def close_steam(executable, timeout=6):
     if not steam_is_running():
         return
-    subprocess.Popen([str(executable), '-shutdown'], cwd=executable.parent)
+    launch_external(executable, '-shutdown')
     deadline = time.monotonic() + timeout
     while steam_is_running():
         if time.monotonic() >= deadline:
@@ -729,7 +755,7 @@ class Accounts:
                             warning = 'Статус «Невидимка» не применён: настройки Steam недоступны'
                     winreg.SetValueEx(key, 'AutoLoginUser', 0, winreg.REG_SZ, login)
                     winreg.SetValueEx(key, 'RememberPassword', 0, winreg.REG_DWORD, 1)
-                    subprocess.Popen([str(executable)], cwd=self.root)
+                    client = launch_external(executable)
                 elif registry['AutoLoginUser'] is not None and registry['AutoLoginUser'][0] == login:
                     winreg.SetValueEx(key, 'AutoLoginUser', 0, winreg.REG_SZ, '')
                     winreg.SetValueEx(key, 'RememberPassword', 0, winreg.REG_DWORD, 0)
@@ -748,7 +774,8 @@ class Accounts:
                     else:
                         winreg.SetValueEx(key, name, 0, value[1], value[0])
                 raise
-        return {'backup': str(backup), 'steam_id': sid, 'previous_pid': previous_pid, 'warning': warning}
+        return {'backup': str(backup), 'steam_id': sid, 'previous_pid': previous_pid, 'warning': warning,
+                'client': None if remove else client}
 
 
 def discord_activity(client_id, image_key='krite_icon', pid=None):
@@ -998,6 +1025,7 @@ class App(ctk.CTk):
         self.discord_thread.start()
         self.validation_cancel = threading.Event()
         self.ticket = 0
+        self.opening_sid = None
         self.next_request = None
         self.token_open = False
         self.account_rows = []
@@ -1298,6 +1326,8 @@ class App(ctk.CTk):
     def account_action(self, sid, remove=False):
         if self.accounts is None:
             return
+        if not remove and sid == self.opening_sid:
+            return
         if remove and not self.confirm_delete():
             return
         if self.busy:
@@ -1326,6 +1356,7 @@ class App(ctk.CTk):
         self.validation_cancel.set()
         self.validation_cancel = threading.Event()
         validation_cancel = self.validation_cancel
+        self.opening_sid = sid if not remove else None
         self.ticket += 1
         ticket = self.ticket
         self.busy = True
@@ -1343,10 +1374,16 @@ class App(ctk.CTk):
                 return
             try:
                 confirmed = wait_for_login(sid, result['previous_pid'], validation_cancel, timeout=12)
-            except Exception:
-                confirmed = False
+            except Exception as error:
+                if not validation_cancel.is_set():
+                    self.messages.put(('result', ticket, (sid, 'error', 'Ошибка проверки Steam · ' + type(error).__name__)))
+                return
             if not validation_cancel.is_set():
                 status = 'Успешно · аккаунт активен в Steam' if confirmed else FAILED_LOGIN
+                if not confirmed and result.get('client') is not None:
+                    code = result['client'].poll()
+                    status = ('Steam запущен · вход не подтверждён' if code is None else
+                              f'Процесс запуска Steam завершён · код {code}')
                 if confirmed and result.get('warning'):
                     status += ' · ' + result['warning']
                 self.messages.put(('result', ticket, (sid, 'success' if confirmed else 'invalid', status)))
@@ -1627,6 +1664,7 @@ class App(ctk.CTk):
                         self.set_status('Проверяю аккаунт…', 'progress')
                     continue
                 if stage == 'result':
+                    self.opening_sid = None
                     sid, kind, text = payload
                     self.release_preparation()
                     self.set_status(text, kind)
@@ -1642,7 +1680,9 @@ class App(ctk.CTk):
                         self.launch_operation(next_sid, remove=next_remove)
         except queue.Empty:
             pass
-        self.poll_job = self.after(40, self.poll)
+        finally:
+            if not self.cancel.is_set():
+                self.poll_job = self.after(40, self.poll)
 
     def gui_error(self, error_type, error, traceback):
         self.set_status('Ошибка интерфейса. Перезапустите приложение.', 'error')

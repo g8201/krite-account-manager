@@ -3,6 +3,9 @@ import ast
 from pathlib import Path
 
 TRANSLATIONS = {
+    'Ошибка проверки Steam · ': 'Steam check error · ',
+    'Steam запущен · вход не подтверждён': 'Steam running · sign-in unconfirmed',
+    'Процесс запуска Steam завершён · код ': 'Steam launcher exited · code ',
     'Аккаунт невалид · вход не завершён': 'Account invalid · sign-in incomplete',
     'Нужен полный JWT из трёх частей.': 'A complete three-part JWT is required.',
     'Неверное содержимое токена.': 'Invalid token payload.',

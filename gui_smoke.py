@@ -166,8 +166,20 @@ def check():
                 return False
             return True
         with patch('app.wait_for_login', side_effect=waiting):
-            root.account_action(A)
+            root.geometry('1500x840')
+            root.update()
+            button = root.tiles[A].grid_slaves(row=0, column=3)[0]
+            assert button.winfo_viewable()
+            launch.reset_mock()
+            button._canvas.event_generate('<Button-1>', x=8, y=8)
             pump(lambda: bool(checks) and not root.busy)
+            assert checks[0][0] == A
+            launch.assert_called_once_with([str(store.root / 'steam.exe')], cwd=store.root)
+            root.geometry('900x600')
+            root.update()
+            ticket_before_repeat = root.ticket
+            button.invoke()
+            assert root.ticket == ticket_before_repeat, 'Repeated click restarted Steam during sign-in'
             old_ticket = root.ticket
             root.account_action(B)
             pump(lambda: not root.busy and 'Успешно' in root.status.cget('text'))
