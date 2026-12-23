@@ -1409,7 +1409,8 @@ class App(ctk.CTk):
                     left, top, right = (work.left, work.top, work.right)
             except (AttributeError, OSError):
                 pass
-        width = min(360, max(280, right - left - 32))
+        scale = self.toast_detail._get_widget_scaling()
+        width = min(round(360 * scale), max(round(280 * scale), right - left - 32))
         return (width, max(left + 16, right - width - 18), top + 18)
 
     def show_toast(self, text, kind, color):
@@ -1418,33 +1419,49 @@ class App(ctk.CTk):
             self.toast.withdraw()
             self.toast.overrideredirect(True)
             self.toast.attributes('-topmost', True)
-            panel = ctk.CTkFrame(self.toast, corner_radius=20, fg_color=self.CARD, border_width=1, border_color=self.EDGE)
+            panel = ctk.CTkFrame(self.toast, corner_radius=24, fg_color='#28242f', border_width=1, border_color='#62536e')
             panel.pack(fill='both', expand=True)
             self.toast_panel = panel
-            self.toast_title = ctk.CTkLabel(panel, anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 13, 'bold'))
-            self.toast_title.pack(fill='x', padx=17, pady=(11, 0))
-            self.toast_detail = ctk.CTkLabel(panel, anchor='w', justify='left', wraplength=320, text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 11))
-            self.toast_detail.pack(fill='x', padx=17, pady=(1, 3))
-            self.toast_track = tk.Canvas(panel, width=300, height=19, bg=self.CARD, highlightthickness=0, borderwidth=0)
-            self.toast_track.pack(fill='x', padx=19, pady=(0, 11))
-            self.toast_track.create_line(10, 9, 290, 9, fill='#4b3b58', width=6, capstyle='round', tags='track')
-            self.toast_track.create_line(10, 9, 10, 9, fill=color, width=6, capstyle='round', tags='fill')
-            self.toast_track.create_oval(2, 1, 18, 17, fill=color, outline='', tags='thumb')
+            body = ctk.CTkFrame(panel, fg_color='transparent')
+            body.pack(fill='x', padx=14, pady=(11, 0))
+            body.grid_columnconfigure(1, weight=1)
+            badge = ctk.CTkFrame(body, width=42, height=42, corner_radius=13, fg_color='#1b1923', border_width=1, border_color='#51435e')
+            badge.grid(row=0, column=0, rowspan=2, padx=(0, 11), sticky='w')
+            badge.grid_propagate(False)
+            ctk.CTkLabel(badge, text='', image=self.brand_image, width=38, height=38).place(relx=0.5, rely=0.5, anchor='center')
+            self.toast_title = ctk.CTkLabel(body, anchor='w', text_color='#f5f0f9', font=ctk.CTkFont(self.display_font, 13, 'bold'), height=21)
+            self.toast_title.grid(row=0, column=1, sticky='sw')
+            self.toast_detail = ctk.CTkLabel(body, anchor='w', justify='left', wraplength=230, text_color='#bfb5c8', height=20, font=ctk.CTkFont(self.display_font, 10))
+            self.toast_detail.grid(row=1, column=1, sticky='nw')
+            self.toast_meta = ctk.CTkLabel(body, text='1 / 3', anchor='e', text_color='#aaa0b5', font=ctk.CTkFont(self.display_font, 10), width=45)
+            self.toast_meta.grid(row=0, column=2, sticky='ne', padx=(6, 0))
+            self.toast_track = tk.Canvas(panel, width=316, height=18, bg='#28242f', highlightthickness=0, borderwidth=0)
+            self.toast_track.pack(fill='x', padx=16, pady=(1, 10))
+            self.toast_track.create_line(10, 9, 306, 9, fill='#514958', width=5, capstyle='round', tags='track')
+            self.toast_track.create_line(10, 9, 10, 9, fill='#6e607b', width=10, capstyle='round', tags='halo')
+            self.toast_track.create_line(10, 9, 10, 9, fill='#bba7cc', width=4, capstyle='round', tags='fill')
+            self.toast_track.create_oval(0, 0, 18, 18, fill='#71627f', outline='', tags='thumb_halo')
+            self.toast_track.create_oval(4, 4, 14, 14, fill='#e7d8f3', outline='', tags='thumb')
+            self.toast_progress_value = 0.0
         if self.toast_text == (text, kind) and self.toast.winfo_viewable():
             return
+        if not self.toast.winfo_viewable():
+            self.toast_progress_value = 0.0
         self.toast_text = (text, kind)
         self.toast_kind = kind
-        self.toast_color = color
-        self.toast_title.configure(text={'progress': 'Steam sign-in', 'success': 'Done', 'error': 'Sign-in error', 'invalid': 'Sign-in incomplete', 'pending': 'Waiting'}[kind], text_color=color)
+        self.toast_color = '#c48caa' if kind in ('error', 'invalid') else '#bba5d3'
+        self.toast_title.configure(text={'progress': 'Steam sign-in', 'success': 'Done', 'error': 'Sign-in error', 'invalid': 'Sign-in incomplete', 'pending': 'Waiting'}[kind], text_color='#f5f0f9')
         self.toast_detail.configure(text=text[:180])
-        self.toast_panel.configure(border_color=self.blend(self.EDGE, color, 0.5))
+        self.toast_meta.configure(text='2 / 3' if 'Checking account' in text or 'Checking account' in text else '1 / 3' if kind == 'progress' else '3 / 3' if kind in ('success', 'invalid') else '—')
         width, x, y = self.toast_position()
-        self.toast_detail.configure(wraplength=(width - 34) / self.toast_detail._get_widget_scaling())
-        self.toast_track.configure(width=width - 38)
+        self.toast_scale = self.toast_detail._get_widget_scaling()
+        self.toast_detail.configure(wraplength=(width - 142 * self.toast_scale) / self.toast_scale)
+        self.toast_track.configure(width=width - round(32 * self.toast_scale), height=round(18 * self.toast_scale))
         self.toast.update_idletasks()
         height = max(78, self.toast_panel.winfo_reqheight() + 4)
         self.toast_geometry = (width, height, x, y)
         self.toast_started = time.monotonic()
+        self.toast_progress_last = self.toast_started
         self.toast_until = None if kind == 'progress' else self.toast_started + 4.5
         self.toast.wm_geometry(f'{width}x{height}+{x}+{y}')
         self.toast.attributes('-alpha', 0.0)
@@ -1464,18 +1481,29 @@ class App(ctk.CTk):
         closing = 1.0 if self.toast_until is None else min(1.0, max(0.0, (self.toast_until + 0.25 - now) / 0.25))
         visible = min(opening, closing)
         width, height, x, y = self.toast_geometry
-        progress = (math.sin((now - self.toast_started) * 5.3) + 1) * 0.5 if self.toast_kind == 'progress' else min(1.0, (now - self.toast_started) / 0.4) if self.toast_kind == 'success' else 0.12
-        pulse = (math.sin(now * 8) + 1) * 0.5
-        glow = self.blend(self.EDGE, self.toast_color, 0.42 + 0.48 * pulse)
+        pulse = (math.sin(now * 4.1) + 1) * 0.5
+        stage = self.toast_meta.cget('text')
+        target = (0.45 if stage == '2 / 3' else 0.17) + 0.11 * (math.sin(now * 2.4) + 1) * 0.5 if self.toast_kind == 'progress' else 1.0 if self.toast_kind in ('success', 'invalid') else 0.65
+        dt = max(0, min(0.1, now - self.toast_progress_last))
+        self.toast_progress_last = now
+        self.toast_progress_value += (target - self.toast_progress_value) * (1 - math.exp(-10 * dt))
+        progress = self.toast_progress_value
+        glow = self.blend('#62536e', self.toast_color, 0.15 + 0.35 * pulse)
         self.toast_panel.configure(border_color=glow)
         track = self.toast_track
-        end = width - 58
-        knob = 10 + max(0, end - 10) * progress
-        track.coords('track', 10, 9, end, 9)
-        track.coords('fill', 10, 9, knob, 9)
-        track.coords('thumb', knob - 8, 1, knob + 8, 17)
-        track.itemconfigure('fill', fill=self.blend('#604d73', self.toast_color, 0.6 + 0.4 * pulse))
-        track.itemconfigure('thumb', fill=self.blend(self.toast_color, '#ffffff', 0.16 * pulse))
+        scale = self.toast_scale
+        start, mid, end = (10 * scale, 9 * scale, width - 52 * scale)
+        knob = start + max(0, end - start) * progress
+        track.coords('track', start, mid, end, mid)
+        track.coords('halo', start, mid, knob, mid)
+        track.coords('fill', start, mid, knob, mid)
+        track.coords('thumb_halo', knob - 10 * scale, 0, knob + 10 * scale, 18 * scale)
+        track.coords('thumb', knob - 5 * scale, 4 * scale, knob + 5 * scale, 14 * scale)
+        track.itemconfigure('track', width=5 * scale)
+        track.itemconfigure('halo', width=10 * scale, fill=self.blend('#514958', self.toast_color, 0.24 + 0.12 * pulse))
+        track.itemconfigure('fill', width=4 * scale, fill=self.blend('#a893bc', '#d2bde6', 0.32 + 0.32 * pulse))
+        track.itemconfigure('thumb_halo', fill=self.blend('#6e5f7c', self.toast_color, 0.32 + 0.18 * pulse))
+        track.itemconfigure('thumb', fill=self.blend('#d9c6e8', '#f4e8fb', 0.2 * pulse))
         self.toast.wm_geometry(f'{width}x{height}+{x + round((1 - visible) * 22)}+{y}')
         self.toast.attributes('-alpha', round(0.94 * visible, 3))
         self.toast_job = self.after(16, self.animate_toast)
