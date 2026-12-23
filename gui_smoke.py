@@ -99,12 +99,15 @@ def check():
         assert root.update_button.cget('text') == 'Проверить обновления'
         root.set_status('Подготавливаю вход…', 'progress')
         assert all(root.toast_track.type(item) != 'oval' for item in root.toast_track.find_all())
-        start_color = root.toast_track.itemcget(root.toast_segments[20], 'fill')
+        def strip_colors():
+            w, h = root.strip_mask.size
+            return tuple(root.tk.call(str(root.strip_photo), 'get', w * i // 4, h // 2) for i in (1, 2, 3))
+        start_color = strip_colors()
         end = time.monotonic() + .2
         while time.monotonic() < end:
             root.update()
             time.sleep(.01)
-        assert root.toast_track.itemcget(root.toast_segments[20], 'fill') != start_color, 'Notification gradient did not animate'
+        assert strip_colors() != start_color, 'Notification gradient did not animate'
         with patch('update_client.available_release', return_value=None):
             root.update_action()
             deadline = time.monotonic() + 2
@@ -117,7 +120,7 @@ def check():
         root.set_status('Готов к входу')
         from unittest.mock import patch
         from test_app import token
-        for confirmed, expected in ((True, 'Успешно'), (False, 'Аккаунт невалид')):
+        for confirmed, expected in ((True, 'Успешно'), (False, 'Steam не подтвердил вход')):
             root.token.delete(0, 'end')
             root.token.insert(0, token())
             with patch('app.install_token', return_value={'steam_id': '76561198000000000', 'previous_pid': 0}), patch('app.wait_for_login', return_value=confirmed):

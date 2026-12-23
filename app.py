@@ -32,7 +32,7 @@ except ImportError:
     VERSION = '1.0.0'
 LANGUAGE = 'ru'
 
-FAILED_LOGIN = 'Аккаунт невалид · вход не завершён'
+FAILED_LOGIN = 'Steam не подтвердил вход · проверьте окно клиента'
 
 
 def clipboard_shortcut(event, platform=None):
@@ -729,7 +729,7 @@ class Accounts:
                             warning = 'Статус «Невидимка» не применён: настройки Steam недоступны'
                     winreg.SetValueEx(key, 'AutoLoginUser', 0, winreg.REG_SZ, login)
                     winreg.SetValueEx(key, 'RememberPassword', 0, winreg.REG_DWORD, 1)
-                    subprocess.Popen([str(executable)], cwd=self.root)
+                    process = subprocess.Popen([str(executable)], cwd=self.root)
                 elif registry['AutoLoginUser'] is not None and registry['AutoLoginUser'][0] == login:
                     winreg.SetValueEx(key, 'AutoLoginUser', 0, winreg.REG_SZ, '')
                     winreg.SetValueEx(key, 'RememberPassword', 0, winreg.REG_DWORD, 0)
@@ -748,7 +748,22 @@ class Accounts:
                     else:
                         winreg.SetValueEx(key, name, 0, value[1], value[0])
                 raise
-        return {'backup': str(backup), 'steam_id': sid, 'previous_pid': previous_pid, 'warning': warning}
+        return {'backup': str(backup), 'steam_id': sid, 'previous_pid': previous_pid, 'warning': warning,
+                'client': None if remove else process}
+
+
+def ensure_client_started(process, executable, cancel):
+    # The bootstrapper may hand off to another Steam process during an update.
+    def running():
+        output = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq steam.exe', '/FO', 'CSV', '/NH'],
+                                capture_output=True, creationflags=0x08000000, check=True, timeout=5).stdout
+        return b'"steam.exe"' in output.lower()
+
+    if cancel.wait(1.8) or process.poll() is None or running() or cancel.is_set():
+        return
+    os.startfile(str(executable), cwd=str(executable.parent))
+    if not cancel.wait(3) and not running():
+        raise ValueError(f'Steam не запустился · код завершения {process.returncode}')
 
 
 def discord_activity(client_id, image_key='krite_icon', pid=None):
@@ -1342,6 +1357,13 @@ class App(ctk.CTk):
                 self.messages.put(('result', ticket, (None, 'success', 'Аккаунт удалён из списка')))
                 return
             try:
+                if token is None and sys.platform == 'win32' and result.get('client') is not None:
+                    try:
+                        ensure_client_started(result['client'], self.accounts.root / 'steam.exe', validation_cancel)
+                    except (ValueError, OSError, subprocess.SubprocessError) as error:
+                        if not validation_cancel.is_set():
+                            self.messages.put(('result', ticket, (sid, 'error', preparation_error(error))))
+                        return
                 confirmed = wait_for_login(sid, result['previous_pid'], validation_cancel, timeout=12)
             except Exception:
                 confirmed = False
@@ -1446,7 +1468,16 @@ class App(ctk.CTk):
         self.led_color = color
         self.status_panel.configure(border_color=self.blend(self.EDGE, color, .4))
         if kind in ('progress', 'success', 'error', 'invalid', 'pending'):
-            self.show_toast(text, kind, color)
+            try:
+                self.show_toast(text, kind, color)
+            except tk.TclError:
+                # A window manager failure must not stop the main status queue.
+                if self.toast_job:
+                    self.after_cancel(self.toast_job)
+                self.toast_job = None
+                if self.toast:
+                    self.toast.destroy()
+                self.toast = None
 
     def toast_position(self):
         # Windows work area excludes the taskbar; Tk screen dimensions are the fallback.
@@ -1474,15 +1505,15 @@ class App(ctk.CTk):
             self.toast.attributes('-topmost', True)
             if sys.platform == 'win32':
                 self.toast.attributes('-transparentcolor', self.toast_mask)
-            panel = ctk.CTkFrame(self.toast, corner_radius=24, fg_color='#28242f',
-                                 bg_color=self.toast_mask, border_width=1, border_color='#62536e')
+            panel = ctk.CTkFrame(self.toast, corner_radius=19, fg_color=self.CARD,
+                                 bg_color=self.toast_mask, border_width=1, border_color=self.EDGE)
             panel.pack(fill='both', expand=True)
             self.toast_panel = panel
             body = ctk.CTkFrame(panel, fg_color='transparent')
             body.pack(fill='x', padx=14, pady=(11, 0))
             body.grid_columnconfigure(1, weight=1)
             badge = ctk.CTkFrame(body, width=42, height=42, corner_radius=13,
-                                 fg_color='#1b1923', border_width=1, border_color='#51435e')
+                                 fg_color=self.CARD, border_width=0)
             badge.grid(row=0, column=0, rowspan=2, padx=(0, 11), sticky='w')
             badge.grid_propagate(False)
             ctk.CTkLabel(badge, text='', image=self.brand_image, width=38, height=38).place(relx=.5, rely=.5, anchor='center')
@@ -1490,51 +1521,59 @@ class App(ctk.CTk):
                                             font=ctk.CTkFont(self.display_font, 13, 'bold'), height=21)
             self.toast_title.grid(row=0, column=1, sticky='sw')
             self.toast_detail = ctk.CTkLabel(body, anchor='w', justify='left', wraplength=230,
-                                             text_color='#bfb5c8', height=20,
-                                             font=ctk.CTkFont(self.display_font, 10))
+                                             text_color=self.MUTED, height=19,
+                                             font=ctk.CTkFont(self.display_font, 11))
             self.toast_detail.grid(row=1, column=1, sticky='nw')
-            self.toast_meta = ctk.CTkLabel(body, text='1 / 3', anchor='e', text_color='#aaa0b5',
+            self.toast_meta = ctk.CTkLabel(body, text='', height=21, corner_radius=10, fg_color='#302b46', text_color=self.GLOW,
                                            font=ctk.CTkFont(self.display_font, 10), width=45)
-            self.toast_meta.grid(row=0, column=2, sticky='ne', padx=(6, 0))
-            self.toast_track = tk.Canvas(panel, width=316, height=18, bg='#28242f',
-                                         highlightthickness=0, borderwidth=0)
-            self.toast_track.pack(fill='x', padx=16, pady=(1, 10))
-            self.toast_track.create_line(10, 9, 306, 9, fill='#514958', width=8,
-                                         capstyle='round', tags='track')
-            self.toast_segments = [self.toast_track.create_line(10, 9, 10, 9, fill='#b9a2c9',
-                                    width=5, capstyle='round' if i in (0, 47) else 'butt')
-                                   for i in range(48)]
-            self.toast_progress_value = 0.0
-        if self.toast_text == (text, kind) and self.toast.winfo_viewable():
-            return
-        if not self.toast.winfo_viewable():
-            self.toast_progress_value = 0.0
+            self.toast_meta.grid(row=0, column=2, sticky='e', padx=(6, 0))
+            self.toast_track = tk.Canvas(panel, height=6, bg=self.CARD, highlightthickness=0, borderwidth=0)
+            self.toast_track.pack(fill='x', padx=20, pady=(7, 12))
+            self.toast_strip = self.toast_track.create_image(0, 0, anchor='nw')
+        continuing = self.toast.winfo_viewable() and self.toast_kind == 'progress'
+        if self.toast_job is not None:
+            self.after_cancel(self.toast_job)
+            self.toast_job = None
         self.toast_text = (text, kind)
         self.toast_kind = kind
-        self.toast_color = '#c48caa' if kind in ('error', 'invalid') else '#bba5d3'
+        self.toast_color = color
         self.toast_title.configure(text={'progress': 'Вход в Steam', 'success': 'Готово',
                                          'error': 'Ошибка входа', 'invalid': 'Вход не завершён',
-                                         'pending': 'Ожидание'}[kind], text_color='#f5f0f9')
+                                         'pending': 'Ожидание'}[kind], text_color=self.TEXT)
         self.toast_detail.configure(text=text[:180])
-        self.toast_meta.configure(text=('2 / 3' if 'Проверяю аккаунт' in text or 'Checking account' in text else
-                                        '1 / 3' if kind == 'progress' else
-                                        '3 / 3' if kind in ('success', 'invalid') else '—'))
+        checking = text == 'Проверяю аккаунт…'
+        meta = {'success': '✓', 'invalid': '!', 'error': '!', 'pending': '…',
+                'progress': '2 / 3' if checking else '1 / 3'}[kind]
+        self.toast_meta.configure(text=meta, text_color=color, fg_color=self.blend(self.CARD, color, .13))
         width, x, y = self.toast_position()
-        self.toast_scale = self.toast_detail._get_widget_scaling()
-        self.toast_detail.configure(wraplength=(width - 142 * self.toast_scale) / self.toast_scale)
-        self.toast_track.configure(width=width - round(32 * self.toast_scale), height=round(18 * self.toast_scale))
+        scale = self.toast_detail._get_widget_scaling()
+        self.toast_detail.configure(wraplength=max(100, width / scale - 138))
+        self.toast_track.configure(width=width - 40, height=round(4 * scale))
         self.toast.update_idletasks()
         height = max(78, self.toast_panel.winfo_reqheight() + 4)
         self.toast_geometry = (width, height, x, y)
         self.toast_started = time.monotonic()
-        self.toast_progress_last = self.toast_started
+        self.toast_entered = self.toast_started - .22 if continuing else self.toast_started
         self.toast_until = None if kind == 'progress' else self.toast_started + 4.5
-        self.toast.wm_geometry(f'{width}x{height}+{x}+{y}')
-        self.toast.attributes('-alpha', 0.0)
+        if not continuing:
+            self.toast.attributes('-alpha', 0.0)
         self.toast.deiconify()
-        if self.toast_job is not None:
-            self.after_cancel(self.toast_job)
+        self.prepare_strip(width - 40, round(4 * scale), color)
         self.animate_toast()
+
+    def prepare_strip(self, width, height, accent):
+        from PIL import ImageDraw, ImageTk
+        self.strip_photo = ImageTk.PhotoImage(Image.new('RGB', (width, height), self.CARD))
+        self.toast_track.itemconfigure(self.toast_strip, image=self.strip_photo)
+        ramp = Image.new('RGB', (width * 2, 1))
+        for i in range(width * 2):
+            wave = (1 - math.cos(2 * math.pi * i / width)) / 2
+            shade = self.blend('#8759f7', accent, wave)
+            ramp.putpixel((i, 0), tuple(bytes.fromhex(shade[1:])))
+        self.strip_ramp = ramp.resize((width * 2, height))
+        mask = Image.new('L', (4 * width, 4 * height))
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, width * 4 - 1, height * 4 - 1), radius=height * 2, fill=255)
+        self.strip_mask = mask.resize((width, height), Image.Resampling.LANCZOS)
 
     def animate_toast(self):
         now = time.monotonic()
@@ -1543,36 +1582,20 @@ class App(ctk.CTk):
             self.toast_job = None
             self.toast_text = None
             return
-        opening = min(1.0, (now - self.toast_started) / .22)
+        opening = min(1.0, (now - self.toast_entered) / .22)
         closing = 1.0 if self.toast_until is None else min(1.0, max(0.0, (self.toast_until + .25 - now) / .25))
         visible = min(opening, closing)
         width, height, x, y = self.toast_geometry
-        pulse = (math.sin(now * 4.1) + 1) * .5
-        stage = self.toast_meta.cget('text')
-        target = ((.45 if stage == '2 / 3' else .17) + .11 * (math.sin(now * 2.4) + 1) * .5
-                  if self.toast_kind == 'progress' else
-                  1.0 if self.toast_kind in ('success', 'invalid') else .65)
-        dt = max(0, min(.1, now - self.toast_progress_last))
-        self.toast_progress_last = now
-        self.toast_progress_value += (target - self.toast_progress_value) * (1 - math.exp(-10 * dt))
-        progress = self.toast_progress_value
-        glow = self.blend('#62536e', self.toast_color, .15 + .35 * pulse)
-        self.toast_panel.configure(border_color=glow)
-        track = self.toast_track
-        scale = self.toast_scale
-        start, mid, end = 10 * scale, 9 * scale, width - 52 * scale
-        filled = start + max(0, end - start) * progress
-        track.coords('track', start, mid, end, mid)
-        track.itemconfigure('track', width=8 * scale)
-        for i, segment in enumerate(self.toast_segments):
-            x0 = start + (filled - start) * i / 48
-            x1 = start + (filled - start) * (i + 1) / 48
-            wave = (math.sin(now * 3.2 - i * .23) + 1) * .5
-            base = self.blend('#816b91', '#d7bfdc', .18 + .7 * wave)
-            shade = self.blend(base, '#aeb8db', .16 * (1 - wave))
-            track.coords(segment, x0, mid, x1, mid)
-            track.itemconfigure(segment, width=5 * scale, fill=shade,
-                                state='normal' if progress > .015 else 'hidden')
+        elapsed = now - self.toast_started
+        pulse = .28 + .12 * math.sin(elapsed * 3)
+        rim = self.blend(self.EDGE, self.toast_color, pulse)
+        if self.toast_panel.cget('border_color') != rim:
+            self.toast_panel.configure(border_color=rim)
+        w, h = self.strip_mask.size
+        offset = int(-elapsed * w / 2.2) % w
+        frame = Image.new('RGB', (w, h), self.CARD)
+        frame.paste(self.strip_ramp.crop((offset, 0, offset + w, h)), (0, 0), self.strip_mask)
+        self.strip_photo.paste(frame)
         self.toast.wm_geometry(f'{width}x{height}+{x + round((1 - visible) * 22)}+{y}')
         self.toast.attributes('-alpha', round(.94 * visible, 3))
         self.toast_job = self.after(16, self.animate_toast)
