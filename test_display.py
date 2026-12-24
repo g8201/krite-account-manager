@@ -75,6 +75,10 @@ def measure_pin():
             root.update()
             check_scroll(root)
             old = dict(root.tiles)
+            canvas = root.account_list._parent_canvas
+            canvas.yview_moveto(.5)
+            root.update()
+            anchor = canvas.yview()[0]
             status = root.status.cget('text')
             for _ in range(2):
                 times = []
@@ -87,6 +91,8 @@ def measure_pin():
                     root.after(850, root.quit)
                     root.mainloop()
                 assert len(times) >= 5 and root.pin_motion is None, (errors, times)
+                root.refresh_accounts()
+                assert abs(canvas.yview()[0]-anchor) < .001
                 assert old == root.tiles and root.status.cget('text') == status
                 print('Krite pin timing: %.1f Hz, max gap %.1f ms' % (
                     (len(times)-1)/(times[-1]-times[0]),

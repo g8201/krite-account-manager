@@ -6,6 +6,12 @@ Click the pin beside **Sign in** to keep an account at the top. **Pinned** filte
 
 Булавка справа от «Войти» закрепляет аккаунт в начале списка. Повторное нажатие снимает закрепление. Фильтр «Закреплённые» работает вместе с поиском. В активности Discord есть кнопка GitHub со ссылкой на проект.
 
+## Bans / Блокировки
+
+**Check bans** queries public Steam Community profiles in the current filtered list. VAC is account-wide. Game bans are shown only when Steam displays a notice. Unknown results do not imply a clean account. Click a badge for details. To see CS2 and SCP:SL details, open Steam Support or CS2 stats in your browser, save the English page as HTML and import it for the matching account. Cooldown times use your local time zone. Imports stay in memory until exit. The checker uses no login tokens.
+
+**Проверить баны** запрашивает открытые профили Steam в текущем списке с учётом поиска и фильтра. VAC относится к аккаунту в целом. Игровая блокировка отображается при наличии отметки Steam. «Нет данных» не означает отсутствие бана. Для проверки конкретной игры нажмите плашку в карточке, откройте Steam Support или статистику CS2, сохраните английскую страницу в HTML и выберите «Импорт HTML». Можно загрузить оба отчёта по очереди. Время окончания кулдауна указано в вашем часовом поясе. Импортированные результаты хранятся в памяти до выхода. Чекер не использует токены.
+
 ## Install / Установка
 
 Download `krite-account-manager-setup.exe` from [Releases](https://github.com/g8201/krite-account-manager/releases). Choose English or Russian in the installer; the Start menu shortcut launches the corresponding application. The installed folder contains both `krite-account-manager.exe` (Russian) and `krite-account-manager-en.exe` (English).

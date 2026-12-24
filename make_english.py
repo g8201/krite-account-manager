@@ -3,6 +3,7 @@ import ast
 from pathlib import Path
 
 TRANSLATIONS = {
+    'Проверить баны': 'Check bans',
     'Успешный вход в аккаунт «': 'Signed in to «',
     'Успешный вход в аккаунт': 'Signed in to Steam',
     'Steam не подтвердил вход · время ожидания истекло': 'Steam sign-in confirmation timed out',

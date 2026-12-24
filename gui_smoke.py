@@ -403,6 +403,26 @@ def check():
             assert len(ticks) > 5
             print('8-row pin motion: %.1f Hz, longest interval %.1f ms' % (
                 (len(ticks) - 1) / (ticks[-1] - ticks[0]), 1000 * max(b-a for a,b in zip(ticks,ticks[1:]))))
+        viewport.yview_moveto(.35)
+        root.update()
+        anchor = viewport.yview()[0]
+        with patch.object(root, 'render_accounts', side_effect=AssertionError('pin rebuilt list')), patch.object(root,'request_avatar', side_effect=AssertionError('pin reloaded image')):
+            for _ in range(2):
+                root.toggle_pin(bottom)
+                pump(lambda: root.pin_motion is None)
+                root.refresh_accounts()
+                assert abs(viewport.yview()[0] - anchor) < .001 and cards == root.tiles
+        with patch('app.public_download', side_effect=lambda url: ('<profile><steamID64>'+url.split('/')[4]+'</steamID64><vacBanned>1</vacBanned></profile>').encode()):
+            root.ban_check.invoke()
+            pump(lambda: not root.ban_busy)
+            assert all(button.cget('text') == 'VAC' for button in root.ban_buttons.values())
+            assert cards == root.tiles
+            previous = set(root.winfo_children())
+            root.ban_buttons[bottom].invoke()
+            root.update()
+            dialog = (set(root.winfo_children()) - previous).pop()
+            assert dialog.winfo_viewable()
+            dialog.destroy()
         viewport.yview_moveto(0)
         root.update()
         hidden = [tile for tile in cards.values()
