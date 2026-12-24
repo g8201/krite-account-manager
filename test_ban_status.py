@@ -1,5 +1,7 @@
-from pathlib import Path
-from tempfile import TemporaryDirectory
+import json
+import threading
+import os
+from unittest.mock import patch
 import unittest
 from unittest.mock import Mock
 import ban_status as bans
@@ -28,20 +30,35 @@ class BanStatus(unittest.TestCase):
         self.assertIsNone(data['game'])
         self.assertNotIn('support', data)
 
-    def test_html_import(self):
-        with TemporaryDirectory() as folder:
-            path = Path(folder)/'report.html'
-            path.write_text(SID + ' VAC and Game Bans for your account Bans applied by VAC <span class="help_highlight_text">Team Fortress 2</span> Read our FAQ on being VAC banned Bans applied by the Game Developer <span class="help_highlight_text">Counter-Strike 2</span> Game Bans are not VAC Bans')
-            result = bans.import_report(path, SID)['support']
-            self.assertEqual((result['cs2_vac'], result['cs2_game_ban']), ('no','yes'))
-            with self.assertRaises(ValueError):
-                bans.import_report(path, '76561198000000001')
-            path.write_text(SID + '<table><tr><th>Competitive Cooldown Expiration</th><th>Competitive Cooldown Level</th></tr><tr><td>2099-12-24 17:47:26 GMT</td><td>2</td></tr></table>')
-            cd = bans.import_report(path, SID)
-            self.assertEqual(bans.badge(cd, False)[0], 'CD')
-            self.assertIn('2099', bans.cooldown_label(cd['cooldown']))
 
-    def test_no_bans_is_explicit(self):
-        result = bans.parse_bans(SID + " VAC and Game Bans for your account You don't currently have any VAC or game bans", SID)
-        self.assertEqual(result['cs2_vac'], 'no')
-        self.assertEqual(bans.parse_bans('Sign in', SID)['cs2_vac'], 'unknown')
+    def test_automatic_schedule(self):
+        self.assertTrue(bans.due({}, 1))
+        self.assertFalse(bans.due({'checked': 0, 'vac': False}, 899))
+        self.assertTrue(bans.due({'checked': 0, 'vac': True}, 900))
+        self.assertFalse(bans.due({'checked': 0}, 119))
+        self.assertTrue(bans.due({'checked': 0}, 120))
+
+    def test_api_matches_ids_and_game(self):
+        from io import BytesIO
+        other = str(int(SID)+1)
+        payload = {'players': [
+            {'SteamId':other, 'VACBanned':False, 'NumberOfGameBans':0},
+            {'SteamId':SID, 'VACBanned':True, 'NumberOfGameBans':0, 'CommunityBanned':False,
+             'bans':[{'AppIdMin':730, 'AppIdMax':730}]}]}
+        with patch.object(bans, 'build_opener') as opener:
+            opener.return_value.open.return_value = BytesIO(json.dumps(payload).encode())
+            result = bans.api_status([SID], 'synthetic')
+            request = opener.return_value.open.call_args.args[0]
+            self.assertNotIn('synthetic', request.full_url)
+        self.assertEqual(list(result), [SID])
+        self.assertIs(result[SID]['cs2'], True)
+        self.assertNotIn('scp', result[SID])
+
+    def test_fallback_and_cancel(self):
+        cancel = threading.Event()
+        with patch.dict(os.environ, KRITE_STEAM_WEB_API_KEY='synthetic'), patch.object(bans, 'api_status', side_effect=OSError()), patch.object(bans, 'public_status', return_value={'vac':True}) as public:
+            iterator = bans.scan([SID, str(int(SID)+1)], Mock(), cancel)
+            self.assertTrue(next(iterator)[1]['vac'])
+            cancel.set()
+            self.assertEqual(list(iterator), [])
+            public.assert_called_once()

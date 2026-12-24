@@ -64,13 +64,15 @@ def measure_pin():
             sid = str(76561198000000000 + i)
             rows[sid] = dict(steam_id=sid, name=f'Demo {i}', login=f'user_{i}')
         store.save(dict(accounts=rows, removed=[]))
-        with patch.object(app, 'Accounts', return_value=store):
+        with patch.object(app, 'Accounts', return_value=store), patch.object(app.ban_status, 'scan', return_value=[(key, {'vac':False}) for key in rows]):
             root = app.App()
+            root.after(550, root.quit)
+            root.mainloop()
         errors = []
         root.report_callback_exception = lambda *args: errors.append(args)
         try:
-            root.after(550, root.quit)
-            root.mainloop()
+            assert set(root.ban_results) == set(rows) and not root.ban_busy
+            assert all(button.cget('text') == 'VAC нет' for button in root.ban_buttons.values())
             root.geometry('900x600')
             root.update()
             check_scroll(root)

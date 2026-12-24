@@ -1122,6 +1122,7 @@ class App(ctk.CTk):
         self.ban_results = {}
         self.ban_buttons = {}
         self.ban_busy = False
+        self.ban_generation = 0
         self.pinned_only = False
         self.pin_motion = None
         self.motion_timer = None
@@ -1390,6 +1391,8 @@ class App(ctk.CTk):
                     self.request_avatar(account['steam_id'], force=True)
         except Exception as error:
             self.account_count.configure(text=str(error)[:80] if isinstance(error, ValueError) else 'Steam unavailable')
+            return
+        self.check_bans(automatic=True)
 
     def draw_ban(self, sid):
         button = self.ban_buttons.get(sid)
@@ -1397,28 +1400,30 @@ class App(ctk.CTk):
             caption, bg, fg = ban_status.badge(self.ban_results.get(sid, {}), LANGUAGE == 'en')
             button.configure(text=caption, fg_color=bg, text_color=fg)
 
-    def check_bans(self):
-        if self.ban_busy or not self.tiles:
+    def check_bans(self, automatic=False):
+        known = {row['steam_id'] for row in self.account_rows}
+        for sid in self.ban_results.keys() - known:
+            del self.ban_results[sid]
+        if self.ban_busy or self.cancel.is_set():
             return
-        ids = tuple(self.tiles)
+        now = time.monotonic()
+        ids = tuple((row['steam_id'] for row in self.account_rows if not automatic or ban_status.due(self.ban_results.get(row['steam_id'], {}), now)))
+        if not ids:
+            return
         self.ban_busy = True
+        self.ban_generation += 1
+        generation = self.ban_generation
         self.ban_check.configure(state='disabled', text=f'0 / {len(ids)}')
         for sid in ids:
-            self.ban_results.setdefault(sid, {}).update(checking=True, vac=None, game=None)
+            self.ban_results.setdefault(sid, {}).update(checking=True, generation=generation)
             self.draw_ban(sid)
 
         def worker():
             try:
-                for index, sid in enumerate(ids, 1):
-                    if self.cancel.is_set():
-                        return
-                    try:
-                        data = ban_status.public_status(sid, public_download)
-                    except Exception:
-                        data = {'vac': None, 'game': None}
-                    self.messages.put(('ban', sid, (data, index, len(ids))))
+                for index, (sid, data) in enumerate(ban_status.scan(ids, public_download, self.cancel), 1):
+                    self.messages.put(('ban', sid, (generation, data, index, len(ids))))
             finally:
-                self.messages.put(('ban_done', None, None))
+                self.messages.put(('ban_done', generation, None))
         threading.Thread(target=worker, daemon=True).start()
 
     def filter_pins(self):
@@ -1948,14 +1953,23 @@ class App(ctk.CTk):
             while True:
                 stage, identifier, payload = self.messages.get_nowait()
                 if stage == 'ban':
-                    data, index, count = payload
-                    self.ban_results.setdefault(identifier, {}).update(data, checking=False)
+                    generation, data, index, count = payload
+                    if self.ban_results.get(identifier, {}).get('generation') != generation:
+                        continue
+                    self.ban_results[identifier] = dict(data, checked=time.monotonic(), at=time.strftime('%H:%M:%S'))
                     self.draw_ban(identifier)
                     self.ban_check.configure(text=f'{index} / {count}')
                     continue
                 if stage == 'ban_done':
+                    if identifier != self.ban_generation:
+                        continue
                     self.ban_busy = False
+                    for sid, report in self.ban_results.items():
+                        if report.get('checking'):
+                            self.ban_results[sid] = dict(checked=time.monotonic())
+                            self.draw_ban(sid)
                     self.ban_check.configure(text='Check bans', state='normal')
+                    self.check_bans(automatic=True)
                     continue
                 if stage == 'avatar':
                     self.avatar_pending.discard(identifier)

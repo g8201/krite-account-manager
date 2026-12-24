@@ -23,6 +23,8 @@ def check():
         context.enter_context(patch('app.steam_root', return_value=store.root))
         context.enter_context(patch('app.Accounts', return_value=store))
         context.enter_context(patch('app.refresh_discord_icon', side_effect=lambda value: dict(value)))
+        context.enter_context(patch.dict(os.environ, KRITE_STEAM_WEB_API_KEY=''))
+        download = context.enter_context(patch('app.public_download', side_effect=lambda url: ('<profile><steamID64>'+url.split('/')[4]+'</steamID64><vacBanned>0</vacBanned></profile>').encode()))
         from test_avatars import picture
         from app import decode_avatar
         context.enter_context(patch('app.Avatars.fetch', return_value=decode_avatar(picture())))
@@ -45,6 +47,10 @@ def check():
             root.update()
             time.sleep(.02)
         assert root.phase > initial_phase
+        assert not root.ban_busy and set(root.ban_results) == {A,B}
+        assert all(b.cget('text') == 'VAC нет' for b in root.ban_buttons.values())
+        root.refresh_accounts()
+        assert download.call_count == 4
         def bounds(parent):
             for widget in parent.winfo_children():
                 if widget.winfo_manager() in ('grid', 'pack'):
@@ -371,7 +377,9 @@ def check():
         from app import dump_vdf
         store.path.write_text(dump_vdf(doc), encoding='utf-8')
         root.refresh_accounts(force=True)
-        pump(lambda: not root.avatar_pending)
+        pump(lambda: not root.avatar_pending and not root.ban_busy)
+        assert len(root.ban_results) == 8 and A not in root.ban_results
+        assert all(data['vac'] is False for data in root.ban_results.values())
         end = time.monotonic() + .4
         while time.monotonic() < end:
             root.update()
