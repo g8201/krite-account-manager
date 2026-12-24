@@ -72,7 +72,7 @@ def measure_pin():
         root.report_callback_exception = lambda *args: errors.append(args)
         try:
             assert set(root.ban_results) == set(rows) and not root.ban_busy
-            assert all(button.cget('text') == 'VAC нет' for button in root.ban_buttons.values())
+            assert all(button.cget('text') == 'Неполные данные' for button in root.ban_buttons.values())
             root.geometry('900x600')
             root.update()
             check_scroll(root)

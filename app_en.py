@@ -1119,6 +1119,7 @@ class App(ctk.CTk):
         self.token_open = False
         self.account_rows = []
         self.account_signature = None
+        self.cooldowns = {}
         self.ban_results = {}
         self.ban_buttons = {}
         self.ban_busy = False
@@ -1397,11 +1398,17 @@ class App(ctk.CTk):
     def draw_ban(self, sid):
         button = self.ban_buttons.get(sid)
         if button is not None:
-            caption, bg, fg = ban_status.badge(self.ban_results.get(sid, {}), LANGUAGE == 'en')
+            caption, bg, fg = ban_status.badge(self.ban_results.get(sid, {}), LANGUAGE == 'en', self.cooldowns.get(sid))
             button.configure(text=caption, fg_color=bg, text_color=fg)
 
     def check_bans(self, automatic=False):
         known = {row['steam_id'] for row in self.account_rows}
+        for sid in self.cooldowns.keys() - known:
+            self.cooldowns.pop(sid, None)
+        for sid, until in list(self.cooldowns.items()):
+            if until and until <= time.time():
+                self.cooldowns[sid] = 0
+                self.draw_ban(sid)
         for sid in self.ban_results.keys() - known:
             del self.ban_results[sid]
         if self.ban_busy or self.cancel.is_set():
@@ -1452,6 +1459,9 @@ class App(ctk.CTk):
 
     def move_pin(self, sid, pinned):
         self.account_list.reset_scroll()
+        interrupted = self.pin_motion is not None
+        if interrupted:
+            self.finish_pin()
         tile = self.tiles[sid]
         if self.pinned_only and (not pinned):
             tile.destroy()
@@ -1459,12 +1469,15 @@ class App(ctk.CTk):
             del self.tiles[sid], self.account_labels[sid], self.avatar_labels[sid]
             self.card_effects = [fx for fx in self.card_effects if fx['sid'] != sid]
             if not self.tiles:
-                self.render_accounts()
+                self.list_extent.destroy()
+                self.account_count.configure(text=f'0 / {len(self.account_rows)}')
+                self.empty_list()
                 return
             self.list_extent.configure(height=round(len(self.tiles) * self.ROW_STEP * self.status._get_widget_scaling()))
             self.account_count.configure(text=f'{len(self.tiles)} / {len(self.account_rows)}')
         else:
-            tile.lift()
+            if pinned:
+                tile.lift()
             tile.grid_slaves(row=0, column=4)[0].configure(image=self.pin_icons[pinned], fg_color='#51387a' if pinned else 'transparent')
         self.tiles = {r['steam_id']: self.tiles[r['steam_id']] for r in self.account_rows if r['steam_id'] in self.tiles}
         positions = {key: i for i, key in enumerate(self.tiles)}
@@ -1478,6 +1491,12 @@ class App(ctk.CTk):
             start = fx['frame'].winfo_y() / scale
             end = self.ROW_STEP * fx['index'] + 4
             if abs(end - start) <= 0.6:
+                if interrupted:
+                    fx['frame'].place(y=end, relwidth=1)
+                continue
+            if not pinned and fx['sid'] == sid:
+                fx['frame'].lower()
+                fx['frame'].place(y=end, relwidth=1)
                 continue
             was_visible = start < bottom and start + 72 > top
             will_show = end < bottom and end + 72 > top
@@ -1530,6 +1549,12 @@ class App(ctk.CTk):
         if t >= 1:
             self.finish_pin()
 
+    def empty_list(self):
+        empty = 'No saved accounts' if not self.account_rows else 'No matches'
+        if self.pinned_only and (not self.search.get().strip()):
+            empty = 'Click the pin beside Sign in to pin an account'
+        ctk.CTkLabel(self.account_list, text=empty, text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 16)).pack(pady=60)
+
     def render_accounts(self, active=None):
         if not hasattr(self, 'account_list'):
             return
@@ -1547,10 +1572,7 @@ class App(ctk.CTk):
         shown = [row for row in self.account_rows if (not self.pinned_only or row.get('pinned')) and query in ' '.join((str(row.get(key, '')) for key in ('name', 'login', 'steam_id'))).casefold()]
         self.account_count.configure(text=f'{len(shown)} / {len(self.account_rows)}')
         if not shown:
-            empty = 'No saved accounts' if not self.account_rows else 'No matches'
-            if self.pinned_only and (not query):
-                empty = 'Click the pin beside Sign in to pin an account'
-            ctk.CTkLabel(self.account_list, text=empty, text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 16)).pack(pady=60)
+            self.empty_list()
         if shown:
             self.list_extent = tk.Frame(self.account_list, width=1, height=round(len(shown) * self.ROW_STEP * self.status._get_widget_scaling()), bg=self.BG)
             self.list_extent.pack(anchor='w')

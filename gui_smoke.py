@@ -48,7 +48,7 @@ def check():
             time.sleep(.02)
         assert root.phase > initial_phase
         assert not root.ban_busy and set(root.ban_results) == {A,B}
-        assert all(b.cget('text') == 'VAC нет' for b in root.ban_buttons.values())
+        assert all(b.cget('text') == 'Неполные данные' for b in root.ban_buttons.values())
         root.refresh_accounts()
         assert download.call_count == 4
         def bounds(parent):
@@ -114,7 +114,8 @@ def check():
         assert positions == sorted(positions, reverse=True), positions
         root.pin_filter.invoke()
         assert list(root.tiles) == [A]
-        root.tiles[A].grid_slaves(row=0, column=4)[0].invoke()
+        with patch.object(root, 'render_accounts', side_effect=AssertionError('last pin triggered rebuild')):
+            root.tiles[A].grid_slaves(row=0, column=4)[0].invoke()
         assert root.status.cget('text') == before_pin
         assert not root.tiles
         root.pin_filter.invoke()
@@ -420,6 +421,13 @@ def check():
                 pump(lambda: root.pin_motion is None)
                 root.refresh_accounts()
                 assert abs(viewport.yview()[0] - anchor) < .001 and cards == root.tiles
+        root.toggle_pin(bottom)
+        root.toggle_pin(bottom)
+        pump(lambda: root.pin_motion is None)
+        root.update()
+        assert cards == root.tiles and abs(viewport.yview()[0] - anchor) < .001
+        for index, tile in enumerate(root.tiles.values()):
+            assert abs(tile.winfo_y() - (root.ROW_STEP*index + 4)*root.status._get_widget_scaling()) < 2
         with patch('app.public_download', side_effect=lambda url: ('<profile><steamID64>'+url.split('/')[4]+'</steamID64><vacBanned>1</vacBanned></profile>').encode()):
             root.ban_check.invoke()
             pump(lambda: not root.ban_busy)

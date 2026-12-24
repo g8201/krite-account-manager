@@ -62,3 +62,55 @@ class BanStatus(unittest.TestCase):
             cancel.set()
             self.assertEqual(list(iterator), [])
             public.assert_called_once()
+
+    def test_partial_never_gets_green_badge(self):
+        for result in ({'vac':False}, {'game':False}, {'vac':False, 'game':False}):
+            self.assertEqual(bans.badge(result, False)[0], 'Неполные данные')
+        self.assertIn('CD', bans.badge({'vac':False}, True, 4070908800)[0])
+
+    def test_nested_notice_overrides_xml(self):
+        xml = f'<profile><steamID64>{SID}</steamID64><vacBanned>0</vacBanned></profile>'
+        page = f'<script>g_rgProfileData = {{"steamid":"{SID}"}}</script><div class="profile_ban_status"><div>1&nbsp;VAC <b>ban</b></div>Multiple game bans on record</div>'
+        result = bans.public_status(SID, Mock(side_effect=[xml.encode(),page.encode()]))
+        self.assertEqual(result, {'vac':True, 'game':True})
+
+    def test_zero_counts_do_not_clear_cs2(self):
+        from io import BytesIO
+        row = dict(SteamId=SID, VACBanned=False, NumberOfGameBans=0, NumberOfVACBans=0)
+        with patch.object(bans, 'build_opener') as opener:
+            for count in (0, 1):
+                row['NumberOfVACBans'] = count
+                opener.return_value.open.return_value = BytesIO(json.dumps({'players':[row]}).encode())
+                data = bans.api_status([SID], 'test')[SID]
+                self.assertIs(data['vac'], bool(count))
+                self.assertNotIn('cs2', data)
+
+    def test_cooldown_time(self):
+        self.assertIsNone(bans.cooldown_timestamp(''))
+        self.assertIsNone(bans.cooldown_timestamp('unknown'))
+        self.assertEqual(bans.cooldown_timestamp('None'), 0)
+        self.assertEqual(bans.cooldown_timestamp('2001-01-01 10:00:00 GMT'), 0)
+        self.assertEqual(bans.cooldown_timestamp('2099-01-01 00:00:00 GMT'),4070908800)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows PowerShell')
+    def test_table_and_url(self):
+        source = (bans.Path(__file__).parent / 'assets' / 'cs2_stats.ps1').read_text(encoding='utf-8')
+        checks = source.split('Add-Type -AssemblyName')[0] + """
+$url = 'https://steamcommunity.com/profiles/76561198000000000/gcpd/730/?tab=matchmaking&l=english'
+if (-not (Test-StatsPage $url $SteamID)) { exit 1 }
+if (Test-StatsPage $url '76561198000000001') { exit 2 }
+if (Test-StatsPage ($url.Replace('steamcommunity.com','example.org')) $SteamID) { exit 3 }
+$headers = @('Other', 'Competitive Cooldown Expiration', 'Competitive Cooldown Level')
+$value = '2099-01-01 00:00:00 GMT'
+if ((Read-CooldownCell $headers @('x',$value,'2')) -ne $value) { exit 4 }
+if (Read-CooldownCell $headers @('x','','2')) { exit 5 }
+"""
+        bans.subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',
+                             '& {\n'+checks+'\n} '+SID], check=True, timeout=15)
+        with bans.read_cooldown(SID) as probe:
+            try:
+                self.assertIsNone(probe.poll())
+                with self.assertRaises(bans.subprocess.TimeoutExpired):
+                    probe.wait(timeout=2)
+            finally:
+                probe.kill()
