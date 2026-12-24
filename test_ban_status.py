@@ -88,6 +88,7 @@ class BanStatus(unittest.TestCase):
     def test_cooldown_time(self):
         self.assertIsNone(bans.cooldown_timestamp(''))
         self.assertIsNone(bans.cooldown_timestamp('unknown'))
+        self.assertIsNone(bans.cooldown_timestamp('N/A'))
         self.assertEqual(bans.cooldown_timestamp('None'), 0)
         self.assertEqual(bans.cooldown_timestamp('2001-01-01 10:00:00 GMT'), 0)
         self.assertEqual(bans.cooldown_timestamp('2099-01-01 00:00:00 GMT'),4070908800)

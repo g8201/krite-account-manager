@@ -168,7 +168,7 @@ def badge(data, en, cooldown=None):
 def cooldown_timestamp(value):
     # Same GMT column and explicit empty-state rules as the supplied parser.
     value = value.strip()
-    if value.lower() in ('none', 'no cooldown', 'n/a', 'never'):
+    if value.lower() in ('none', 'no cooldown', 'never'):
         return 0
     try:
         until = datetime.strptime(value, '%Y-%m-%d %H:%M:%S GMT').replace(tzinfo=timezone.utc)
@@ -227,6 +227,8 @@ def details(owner, sid, en):
         if process is not None:
             return
         try:
+            if owner.cooldowns.get(sid) == 0:
+                owner.cooldowns.pop(sid, None)
             process = read_cooldown(sid)
             webbrowser.open(f'https://steamcommunity.com/profiles/{sid}/gcpd/730/?tab=matchmaking&l=english')
             button.configure(state='disabled')

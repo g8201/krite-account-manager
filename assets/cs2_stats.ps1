@@ -13,7 +13,7 @@ function Read-CooldownCell([string[]]$Headers, [string[]]$Cells) {
     if ($column -lt 0 -or $Headers -notcontains 'Competitive Cooldown Level' -or
         $Cells.Count -ne $Headers.Count) { return }
     $value = $Cells[$column].Trim()
-    if ($value -match '^(none|no cooldown|never|n/a|[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT)$') { return $value }
+    if ($value -match '^(none|no cooldown|never|[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT)$') { return $value }
 }
 
 Add-Type -AssemblyName UIAutomationClient
