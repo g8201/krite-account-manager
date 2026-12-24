@@ -16,13 +16,13 @@ class BanStatus(unittest.TestCase):
         download = Mock(side_effect=[xml.encode(), page.encode()])
         result = bans.public_status(SID, download)
         self.assertEqual(result, {'vac':False, 'game':True})
-        self.assertEqual(bans.badge(result, False)[0], 'Game')
+        self.assertEqual(bans.badge(result, False)[0], 'Бан')
         self.assertTrue(all(call.args[0].startswith('https://steamcommunity.com/profiles/'+SID) for call in download.call_args_list))
 
     def test_no_false_clear(self):
         for xml in (b'', b'<profile><steamID64>123</steamID64><vacBanned>0</vacBanned></profile>', OSError()):
             data = bans.public_status(SID, Mock(side_effect=[xml, OSError()]))
-            self.assertEqual(bans.badge(data, False)[0], 'Нет данных')
+            self.assertEqual(bans.badge(data, False)[0], 'Блокировки')
 
     def test_account_scope(self):
         data = bans.public_status(SID, Mock(side_effect=[f'<profile><steamID64>{SID}</steamID64><vacBanned>1</vacBanned></profile>'.encode(), b'']))
@@ -30,13 +30,6 @@ class BanStatus(unittest.TestCase):
         self.assertIsNone(data['game'])
         self.assertNotIn('support', data)
 
-
-    def test_automatic_schedule(self):
-        self.assertTrue(bans.due({}, 1))
-        self.assertFalse(bans.due({'checked': 0, 'vac': False}, 899))
-        self.assertTrue(bans.due({'checked': 0, 'vac': True}, 900))
-        self.assertFalse(bans.due({'checked': 0}, 119))
-        self.assertTrue(bans.due({'checked': 0}, 120))
 
     def test_api_matches_ids_and_game(self):
         from io import BytesIO
@@ -57,16 +50,16 @@ class BanStatus(unittest.TestCase):
     def test_fallback_and_cancel(self):
         cancel = threading.Event()
         with patch.dict(os.environ, KRITE_STEAM_WEB_API_KEY='synthetic'), patch.object(bans, 'api_status', side_effect=OSError()), patch.object(bans, 'public_status', return_value={'vac':True}) as public:
-            iterator = bans.scan([SID, str(int(SID)+1)], Mock(), cancel)
+            iterator = bans.scan([SID, str(int(SID)+1)], Mock(return_value=b''), cancel)
             self.assertTrue(next(iterator)[1]['vac'])
             cancel.set()
             self.assertEqual(list(iterator), [])
-            public.assert_called_once()
+            self.assertTrue(public.called)
 
     def test_partial_never_gets_green_badge(self):
         for result in ({'vac':False}, {'game':False}, {'vac':False, 'game':False}):
-            self.assertEqual(bans.badge(result, False)[0], 'Неполные данные')
-        self.assertIn('CD', bans.badge({'vac':False}, True, 4070908800)[0])
+            self.assertEqual(bans.badge(result, False)[0], 'Блокировки')
+        self.assertIn('CD', bans.badge({'vac':False, 'cooldown':4070908800}, True)[0])
 
     def test_nested_notice_overrides_xml(self):
         xml = f'<profile><steamID64>{SID}</steamID64><vacBanned>0</vacBanned></profile>'
@@ -93,25 +86,45 @@ class BanStatus(unittest.TestCase):
         self.assertEqual(bans.cooldown_timestamp('2001-01-01 10:00:00 GMT'), 0)
         self.assertEqual(bans.cooldown_timestamp('2099-01-01 00:00:00 GMT'),4070908800)
 
-    @unittest.skipUnless(os.name == 'nt', 'Windows PowerShell')
-    def test_table_and_url(self):
-        source = (bans.Path(__file__).parent / 'assets' / 'cs2_stats.ps1').read_text(encoding='utf-8')
-        checks = source.split('Add-Type -AssemblyName')[0] + """
-$url = 'https://steamcommunity.com/profiles/76561198000000000/gcpd/730/?tab=matchmaking&l=english'
-if (-not (Test-StatsPage $url $SteamID)) { exit 1 }
-if (Test-StatsPage $url '76561198000000001') { exit 2 }
-if (Test-StatsPage ($url.Replace('steamcommunity.com','example.org')) $SteamID) { exit 3 }
-$headers = @('Other', 'Competitive Cooldown Expiration', 'Competitive Cooldown Level')
-$value = '2099-01-01 00:00:00 GMT'
-if ((Read-CooldownCell $headers @('x',$value,'2')) -ne $value) { exit 4 }
-if (Read-CooldownCell $headers @('x','','2')) { exit 5 }
-"""
-        bans.subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',
-                             '& {\n'+checks+'\n} '+SID], check=True, timeout=15)
-        with bans.read_cooldown(SID) as probe:
-            try:
-                self.assertIsNone(probe.poll())
-                with self.assertRaises(bans.subprocess.TimeoutExpired):
-                    probe.wait(timeout=2)
-            finally:
-                probe.kill()
+    def stats(self, value):
+        return f"""<script>var g_steamID = "{SID}"</script>
+        <table><tr><th>Competitive Cooldown Level</th><th>Competitive Cooldown Expiration</th></tr>
+        <tr><td>2</td><td><span>{value}</span></td></tr></table>"""
+
+    def test_matchmaking(self):
+        for value, expected in [('2099-01-01 00:00:00 GMT',4070908800), ('None',0), ('N/A',None), ('',None)]:
+            self.assertEqual(bans.parse_stats(self.stats(value), SID), expected)
+        self.assertIsNone(bans.parse_stats(self.stats('None'), str(int(SID)+1)))
+        self.assertIsNone(bans.parse_stats(self.stats('None').replace('Cooldown Level','Other'), SID))
+        self.assertIsNone(bans.parse_stats('Sign in', SID))
+
+    def test_three_categories(self):
+        self.assertEqual(len(bans.statuses({}, False)),3)
+        data = dict(vac=True, game=False, community=True, cs2=True, cooldown=4070908800)
+        self.assertEqual(bans.badge(data,False)[0], 'Steam + VAC CS2 + CD')
+        self.assertEqual([x[0] for x in bans.statuses(data,False)][:2],['Есть','Есть'])
+        self.assertTrue(bans.statuses(data, False)[2][0].startswith('До '))
+        self.assertIsNone(bans.cs2_vac(dict(data,game=True)))
+        self.assertIsNone(bans.cs2_vac(dict(data,cs2=False)))
+        self.assertIsNone(bans.cs2_vac({'vac':False}))
+        self.assertFalse(bans.cs2_vac({'vac':False,'vac_zero':True}))
+        self.assertIsNone(bans.cs2_vac({'vac':False,'vac_zero':True,'record':True}))
+
+    def test_scan_direct(self):
+        download = Mock(side_effect=[b'', b'', self.stats('2099-01-01 00:00:00 GMT').encode()])
+        with patch.dict(os.environ, KRITE_STEAM_WEB_API_KEY=''), patch('webbrowser.open', side_effect=AssertionError):
+            data = dict(bans.scan([SID],download,threading.Event()))[SID]
+        self.assertEqual(data['cooldown'], 4070908800)
+        self.assertIn('/gcpd/730/', download.call_args.args[0])
+        self.assertEqual(data['api_issue'],'key')
+
+    def test_network_failure(self):
+        with patch.dict(os.environ, KRITE_STEAM_WEB_API_KEY=''):
+            data = dict(bans.scan([SID],Mock(side_effect=OSError()),threading.Event()))[SID]
+        self.assertEqual(data['cd_issue'],'network')
+        self.assertTrue(all(caption != 'Нет' for caption, color in bans.statuses(data,False)))
+
+    def test_steam_community_notice(self):
+        page = f'<script>g_rgProfileData = {{"steamid":"{SID}"}}</script><div class="profile_ban">Banned from the Steam Community</div>'
+        result = bans.public_status(SID, Mock(side_effect=[b'', page.encode()]))
+        self.assertIs(result['community'],True)

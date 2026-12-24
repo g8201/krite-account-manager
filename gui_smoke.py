@@ -47,10 +47,15 @@ def check():
             root.update()
             time.sleep(.02)
         assert root.phase > initial_phase
+        assert not root.ban_busy and not root.ban_results and not download.called
+        root.ban_check.invoke()
+        end = time.monotonic() + 2
+        while root.ban_busy and time.monotonic() < end:
+            root.update()
         assert not root.ban_busy and set(root.ban_results) == {A,B}
-        assert all(b.cget('text') == 'Неполные данные' for b in root.ban_buttons.values())
+        assert all(b.cget('text') == 'Блокировки' for b in root.ban_buttons.values())
         root.refresh_accounts()
-        assert download.call_count == 4
+        assert download.call_count == 6
         def bounds(parent):
             for widget in parent.winfo_children():
                 if widget.winfo_manager() in ('grid', 'pack'):
@@ -103,14 +108,14 @@ def check():
         root.update()
         assert root.status.cget('text') == before_pin
         assert next(iter(root.tiles)) == A and store.load()['accounts'][A]['pinned']
-        positions = []
+        positions = [tile.winfo_y()]
         end = time.monotonic() + 1
         while root.pin_motion and time.monotonic() < end:
             root.update()
             positions.append(tile.winfo_y())
             time.sleep(.01)
         assert not root.pin_motion and root.tiles == original
-        assert len(set(positions)) >= 4 and tile.winfo_y() < start_y, positions
+        assert len(set(positions)) == 1 and tile.winfo_y() < start_y, positions
         assert positions == sorted(positions, reverse=True), positions
         root.pin_filter.invoke()
         assert list(root.tiles) == [A]
@@ -379,6 +384,8 @@ def check():
         store.path.write_text(dump_vdf(doc), encoding='utf-8')
         root.refresh_accounts(force=True)
         pump(lambda: not root.avatar_pending and not root.ban_busy)
+        root.ban_check.invoke()
+        pump(lambda: not root.ban_busy)
         assert len(root.ban_results) == 8 and A not in root.ban_results
         assert all(data['vac'] is False for data in root.ban_results.values())
         end = time.monotonic() + .4
@@ -437,8 +444,11 @@ def check():
             root.ban_buttons[bottom].invoke()
             root.update()
             dialog = (set(root.winfo_children()) - previous).pop()
-            assert dialog.winfo_viewable()
-            dialog.destroy()
+            assert dialog.winfo_viewable() and dialog.overrideredirect()
+            dialog.event_generate('<Escape>')
+            root.update()
+            if dialog.winfo_exists():
+                dialog.destroy()
         viewport.yview_moveto(0)
         root.update()
         hidden = [tile for tile in cards.values()

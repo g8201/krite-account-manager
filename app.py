@@ -1177,7 +1177,6 @@ class App(ctk.CTk):
         self.token_open = False
         self.account_rows = []
         self.account_signature = None
-        self.cooldowns = {}
         self.ban_results = {}
         self.ban_buttons = {}
         self.ban_busy = False
@@ -1471,30 +1470,24 @@ class App(ctk.CTk):
         except Exception as error:
             self.account_count.configure(text=str(error)[:80] if isinstance(error, ValueError) else 'Steam недоступен')
             return
-        self.check_bans(automatic=True)
+        known = {row['steam_id'] for row in self.account_rows}
+        for sid in self.ban_results.keys() - known:
+            del self.ban_results[sid]
+        for sid, report in self.ban_results.items():
+            if report.get('cooldown') and report['cooldown'] <= time.time():
+                report['cooldown'] = 0
+                self.draw_ban(sid)
 
     def draw_ban(self, sid):
         button = self.ban_buttons.get(sid)
         if button is not None:
-            caption, bg, fg = ban_status.badge(self.ban_results.get(sid, {}), LANGUAGE == 'en',
-                                                self.cooldowns.get(sid))
+            caption, bg, fg = ban_status.badge(self.ban_results.get(sid, {}), LANGUAGE == 'en')
             button.configure(text=caption, fg_color=bg, text_color=fg)
 
-    def check_bans(self, automatic=False):
-        known = {row['steam_id'] for row in self.account_rows}
-        for sid in self.cooldowns.keys() - known:
-            self.cooldowns.pop(sid, None)
-        for sid, until in list(self.cooldowns.items()):
-            if until and until <= time.time():
-                self.cooldowns[sid] = 0
-                self.draw_ban(sid)
-        for sid in self.ban_results.keys() - known:
-            del self.ban_results[sid]
+    def check_bans(self):
         if self.ban_busy or self.cancel.is_set():
             return
-        now = time.monotonic()
-        ids = tuple(row['steam_id'] for row in self.account_rows
-                    if not automatic or ban_status.due(self.ban_results.get(row['steam_id'], {}), now))
+        ids = tuple(row['steam_id'] for row in self.account_rows)
         if not ids:
             return
         self.ban_busy = True
@@ -1540,73 +1533,33 @@ class App(ctk.CTk):
     ROW_STEP = 80
 
     def move_pin(self, sid, pinned):
-        # Reuse actual widgets, including images and event handlers, during reordering.
+        # Commit all final positions in one Tk event. Only the pin accent animates.
         self.account_list.reset_scroll()
-        interrupted = self.pin_motion is not None
-        if interrupted:
-            self.finish_pin()
+        self.finish_pin()
         tile = self.tiles[sid]
         if self.pinned_only and not pinned:
             tile.destroy()
             self.ban_buttons.pop(sid, None)
             del self.tiles[sid], self.account_labels[sid], self.avatar_labels[sid]
             self.card_effects = [fx for fx in self.card_effects if fx['sid'] != sid]
+            self.account_count.configure(text=f'{len(self.tiles)} / {len(self.account_rows)}')
             if not self.tiles:
                 self.list_extent.destroy()
-                self.account_count.configure(text=f'0 / {len(self.account_rows)}')
                 self.empty_list()
                 return
             self.list_extent.configure(height=round(len(self.tiles) * self.ROW_STEP * self.status._get_widget_scaling()))
-            self.account_count.configure(text=f'{len(self.tiles)} / {len(self.account_rows)}')
-        else:
-            if pinned:
-                tile.lift()
-            tile.grid_slaves(row=0, column=4)[0].configure(
-                image=self.pin_icons[pinned], fg_color='#51387a' if pinned else 'transparent')
         self.tiles = {r['steam_id']: self.tiles[r['steam_id']] for r in self.account_rows if r['steam_id'] in self.tiles}
         positions = {key: i for i, key in enumerate(self.tiles)}
-        scale = self.status._get_widget_scaling()
-        moves = []
-        canvas = self.account_list._parent_canvas
-        top = canvas.canvasy(0) / scale
-        bottom = top + canvas.winfo_height() / scale
         for fx in self.card_effects:
-            fx['index'] = positions[fx['sid']]
-            start = fx['frame'].winfo_y() / scale
-            end = self.ROW_STEP * fx['index'] + 4
-            if abs(end - start) <= .6:
-                if interrupted:
-                    # Tk may still hold a pending placement from the previous click.
-                    fx['frame'].place(y=end, relwidth=1)
-                continue
-            if not pinned and fx['sid'] == sid:
-                # Do not drag a released tile across all intervening rows.
-                # Place it behind the destination row while its neighbours slide up.
-                fx['frame'].lower()
-                fx['frame'].place(y=end, relwidth=1)
-                continue
-            # Keep the viewport anchored. Hidden rows need only their final placement.
-            was_visible = start < bottom and start + 72 > top
-            will_show = end < bottom and end + 72 > top
-            if not was_visible and not will_show:
-                fx['frame'].place(y=end, relwidth=1)
-                continue
-            direction = 1 if end > start else -1
-            if not was_visible:
-                start = end - direction * self.ROW_STEP
-            target = end
-            if not will_show and abs(end - start) > self.ROW_STEP:
-                # The destination is out of sight. Slide behind the adjacent card.
-                fx['frame'].lower(self.list_extent)
-                target = start + direction * self.ROW_STEP
-            moves.append((fx['frame'], start, target, end))
-        if not moves:
-            self.finish_pin()
-            return
-        self.begin_motion()
-        distance = max(abs(end - start) for _, start, end, _ in moves)
-        duration = min(.42, .27 + .0003 * distance)
-        self.pin_motion = (time.perf_counter(), moves, duration, scale)
+            index = positions[fx['sid']]
+            if index != fx['index']:
+                fx['index'] = index
+                fx['frame'].place(y=index * self.ROW_STEP + 4, relwidth=1)
+        if sid in self.tiles:
+            button = tile.grid_slaves(row=0, column=4)[0]
+            button.configure(image=self.pin_icons[pinned], fg_color='#51387a' if pinned else 'transparent')
+            self.begin_motion()
+            self.pin_motion = (time.perf_counter(), button, pinned)
 
     def begin_motion(self):
         if sys.platform == 'win32' and self.motion_timer is None:
@@ -1618,25 +1571,23 @@ class App(ctk.CTk):
                 pass
 
     def finish_pin(self):
+        if self.pin_motion:
+            _, button, pinned = self.pin_motion
+            if button.winfo_exists():
+                button.configure(fg_color='#51387a' if pinned else 'transparent')
         self.pin_motion = None
         if self.motion_timer is not None:
             self.motion_timer.timeEndPeriod(1)
             self.motion_timer = None
 
     def animate_pin(self, now):
-        start, moves, duration, scale = self.pin_motion
-        t = min(1., max(0., (now - start) / duration))
-        mix = t * t * (3 - 2 * t)
-        for tile, source, target, final in moves:
-            if t >= 1:
-                tile.place(y=final, relwidth=1)
-                if target != final:
-                    tile.lift()
-            else:
-                y = round((source + (target - source) * mix) * scale)
-                self.tk.call('place', 'configure', tile._w, '-y', y)
+        start, button, pinned = self.pin_motion
+        t = min(1., max(0., (now - start) / .24))
         if t >= 1:
             self.finish_pin()
+        else:
+            base = '#51387a' if pinned else self.CARD
+            button.configure(fg_color=self.blend(base, '#9360ce', (1 - t)**2))
 
     def empty_list(self):
         empty = 'Нет сохранённых аккаунтов' if not self.account_rows else 'Ничего не найдено'
@@ -1833,10 +1784,10 @@ class App(ctk.CTk):
         bottom = top + viewport.winfo_height()
         if self.pin_motion is not None:
             self.animate_pin(now)
-        moving = self.pin_motion is not None or self.account_list.step(dt)
+        moving = self.account_list.step(dt)
         if moving:
             self.begin_motion()
-        elif self.motion_timer is not None:
+        elif self.motion_timer is not None and self.pin_motion is None:
             self.finish_pin()
         hovered = None if moving else self.hovered_tile()
         for effect in (() if moving else self.card_effects):
@@ -2099,10 +2050,9 @@ class App(ctk.CTk):
                     self.ban_busy = False
                     for sid, report in self.ban_results.items():
                         if report.get('checking'):
-                            self.ban_results[sid] = dict(checked=time.monotonic())
+                            self.ban_results[sid] = dict(cd_issue='network', at=time.strftime('%H:%M:%S'))
                             self.draw_ban(sid)
                     self.ban_check.configure(text='Проверить баны', state='normal')
-                    self.check_bans(automatic=True)
                     continue
                 if stage == 'avatar':
                     self.avatar_pending.discard(identifier)

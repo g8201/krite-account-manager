@@ -66,13 +66,15 @@ def measure_pin():
         store.save(dict(accounts=rows, removed=[]))
         with patch.object(app, 'Accounts', return_value=store), patch.object(app.ban_status, 'scan', return_value=[(key, {'vac':False}) for key in rows]):
             root = app.App()
+            assert not root.ban_results
+            root.ban_check.invoke()
             root.after(550, root.quit)
             root.mainloop()
         errors = []
         root.report_callback_exception = lambda *args: errors.append(args)
         try:
             assert set(root.ban_results) == set(rows) and not root.ban_busy
-            assert all(button.cget('text') == 'Неполные данные' for button in root.ban_buttons.values())
+            assert all(button.cget('text') == 'Блокировки' for button in root.ban_buttons.values())
             root.geometry('900x600')
             root.update()
             check_scroll(root)
@@ -84,15 +86,19 @@ def measure_pin():
             status = root.status.cget('text')
             for _ in range(2):
                 times = []
+                samples = []
                 step = root.animate_pin
                 def collect(now):
                     times.append(now)
+                    samples.append(tuple(t.winfo_y() for t in root.tiles.values()))
                     step(now)
                 with patch.object(root, 'animate_pin', new=collect):
                     root.toggle_pin(sid)
                     root.after(850, root.quit)
                     root.mainloop()
                 assert len(times) >= 5 and root.pin_motion is None, (errors, times)
+                assert len(set(samples[1:])) == 1, 'Rows moved during accent animation'
+                assert all(t.winfo_ismapped() for t in root.tiles.values())
                 root.refresh_accounts()
                 assert abs(canvas.yview()[0]-anchor) < .001
                 assert old == root.tiles and root.status.cget('text') == status
