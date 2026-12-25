@@ -88,6 +88,19 @@ def check():
         root.token._entry.event_generate('<Control-KeyPress-v>', state=4)
         root.update()
         assert root.token.get() == 'clipboard_test_123', 'Native Tk shortcut pasted incorrectly'
+        assert root.paste_button.winfo_viewable()
+        assert root.paste_button.cget('text') == 'Вставить'
+        root.clipboard_clear()
+        root.clipboard_append('button_test_123')
+        with patch.object(root, 'start') as start:
+            root.paste_button.invoke()
+            root.paste_button.invoke()
+            root.update()
+            assert root.token.get() == 'button_test_123'
+            start.assert_not_called()
+        root.clipboard_clear()
+        root.paste_button.invoke()
+        assert root.token.get() == 'button_test_123'
         root.token.delete(0, 'end')
         bounds(root)
         assert len(root.account_rows) == 2

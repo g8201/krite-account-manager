@@ -77,6 +77,26 @@ def measure_pin():
             assert all(button.cget('text') == 'Блокировки' for button in root.ban_buttons.values())
             root.geometry('900x600')
             root.update()
+            root.toggle_tokenbar()
+            root.update()
+            assert root.paste_button.winfo_viewable()
+            assert root.paste_button.cget('text') == 'Вставить'
+            root.token.insert(0, 'previous_text')
+            root.clipboard_clear()
+            root.clipboard_append('clipboard_button_test')
+            with patch.object(root, 'start') as start:
+                root.paste_button.invoke()
+                root.paste_button.invoke()
+                root.update()
+                assert root.token.get() == 'clipboard_button_test'
+                start.assert_not_called()
+            root.clipboard_clear()
+            root.paste_button.invoke()
+            assert root.token.get() == 'clipboard_button_test'
+            root.token.delete(0, 'end')
+            root.toggle_tokenbar()
+            root.update()
+            print('Paste button: replacement, repeated clicks, empty clipboard and no sign-in passed', flush=True)
             check_scroll(root)
             old = dict(root.tiles)
             canvas = root.account_list._parent_canvas

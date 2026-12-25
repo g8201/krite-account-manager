@@ -57,6 +57,7 @@ TRANSLATIONS = {
     'Поиск аккаунта': 'Search accounts',
     'Аккаунты': 'Accounts',
     'Вставьте токен аккаунта': 'Paste account token',
+    'Вставить': 'Paste',
     'Войти по токену': 'Sign in with token',
     'Готов к работе': 'Ready',
     'Следующий аккаунт выбран · завершаю текущую подготовку': 'Next account selected · finishing current preparation',

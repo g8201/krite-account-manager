@@ -1208,8 +1208,10 @@ class App(ctk.CTk):
         self.token.bind('<Return>', lambda event: self.start())
         self.token.bind('<Control-KeyPress>', lambda event: self.clipboard_event(event, self.token), add='+')
         self.enter = ctk.CTkButton(self.token_bar, text='Sign in with token', width=160, height=42, corner_radius=11, fg_color='#7350d4', hover_color=self.ACCENT, command=self.start)
-        self.enter.grid(row=0, column=1, padx=(0, 12))
-        ctk.CTkButton(self.token_bar, text='×', width=32, height=32, corner_radius=10, fg_color='#302b46', hover_color='#453b64', command=self.toggle_tokenbar).grid(row=0, column=2, padx=(0, 12))
+        self.paste_button = ctk.CTkButton(self.token_bar, text='Paste', width=100, height=42, corner_radius=11, fg_color='#302b46', hover_color='#453b64', command=lambda: self.paste_into(self.token))
+        self.paste_button.grid(row=0, column=1, padx=(0, 8))
+        self.enter.grid(row=0, column=2, padx=(0, 12))
+        ctk.CTkButton(self.token_bar, text='×', width=32, height=32, corner_radius=10, fg_color='#302b46', hover_color='#453b64', command=self.toggle_tokenbar).grid(row=0, column=3, padx=(0, 12))
         self.token_bar.grid_remove()
         self.status_panel = ctk.CTkFrame(self, corner_radius=17, fg_color='#211c36', border_width=1, border_color='#41365f')
         self.status_panel.grid(row=4, column=0, sticky='ew', padx=26, pady=(0, 18))
@@ -1296,6 +1298,19 @@ class App(ctk.CTk):
             self.token.focus_set()
         else:
             self.token_bar.grid_remove()
+
+    def paste_into(self, widget):
+        try:
+            value = self.clipboard_get()
+        except tk.TclError:
+            return False
+        if not value.strip():
+            return False
+        widget.delete(0, 'end')
+        widget.insert(0, value)
+        widget.icursor('end')
+        widget.focus_set()
+        return True
 
     def clipboard_event(self, event, widget, platform=None):
         action = clipboard_shortcut(event, platform)

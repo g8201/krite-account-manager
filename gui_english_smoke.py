@@ -27,6 +27,18 @@ def check():
             assert LANGUAGE == 'en'
             assert root.add_button.cget('text') == '+  Add account'
             assert root.enter.cget('text') == 'Sign in with token'
+            root.toggle_tokenbar()
+            root.update()
+            assert root.paste_button.cget('text') == 'Paste'
+            root.clipboard_clear()
+            root.clipboard_append('english_clipboard_sample')
+            with patch.object(root, 'start') as start:
+                root.paste_button.invoke()
+                assert root.token.get() == 'english_clipboard_sample'
+                start.assert_not_called()
+            root.token.delete(0, 'end')
+            root.clipboard_clear()
+            root.toggle_tokenbar()
             assert root.update_button.cget('text') == 'Check for updates'
             assert not hasattr(root, 'glow_slider')
             print('English GUI passed: separate language, account list and update button')
