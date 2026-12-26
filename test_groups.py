@@ -37,18 +37,18 @@ class Groups(unittest.TestCase):
             doc = store.document()
             doc['users'][A]['KriteSource'] = 'bulk'
             doc['users'][B]['AccountName'] = 'user_' + B
-            store.path.write_text(app.dump_vdf(doc))
+            store.path.write_text(app.dump_vdf(doc), encoding="utf-8")
             rows = store.sync()
             self.assertTrue(all(r['source'] == 'bulk' for r in rows))
             del doc['users'][A]['KriteSource']
-            store.path.write_text(app.dump_vdf(doc))
+            store.path.write_text(app.dump_vdf(doc), encoding="utf-8")
             self.assertTrue(all(r['source'] == 'bulk' for r in store.sync()))
 
     def test_legacy_bulk_card_replays_exact_token_and_normalizes_login(self):
         with fixture() as (store, registry, launch):
             doc = store.document()
             doc['users'][A]['AccountName'] = 'user_' + A
-            store.path.write_text(app.dump_vdf(doc))
+            store.path.write_text(app.dump_vdf(doc), encoding="utf-8")
             value = token(sub=A)
             with patch.object(app, 'saved_token', return_value=value) as read, patch.object(app, 'install_token', return_value={'previous_pid': 9}) as install:
                 store.change(A)
@@ -71,7 +71,7 @@ class Groups(unittest.TestCase):
             path.parent.mkdir(parents=True)
             path.write_text(app.dump_vdf({'tokens': {A: {'login':'first', 'data':'encrypted'}}}))
             store.change(A, remove=True)
-            self.assertNotIn(A, app.parse_vdf(path.read_text())['tokens'])
+            self.assertNotIn(A, app.parse_vdf(path.read_text(encoding='utf-8'))['tokens'])
             launch.assert_not_called()
 
     @unittest.skipUnless(app.sys.platform == 'win32', 'Windows DPAPI required')
