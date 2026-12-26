@@ -3,6 +3,7 @@ import ast
 from pathlib import Path
 
 TRANSLATIONS = {
+    'Не удалось выполнить действие': 'Action failed',
     'Выберите аккаунт': 'Select an account',
     'Аккаунты группы': 'Group accounts',
     'В группе пока нет аккаунтов': 'No accounts in this group yet',
