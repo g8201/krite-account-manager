@@ -102,3 +102,13 @@ class BulkTests(unittest.TestCase):
             self.assertEqual({row['steam_id'] for row in rows}, {A, B})
             self.assertEqual(store.load()['removed'], [])
             launch.assert_not_called()
+
+    def test_batch_backups_remain_unique_with_coarse_windows_clock(self):
+        with fixture() as (store, registry, launch):
+            registry['SteamPath'] = (str(store.root), 1)
+            with patch.object(sys, 'platform', 'win32'), patch.object(app, 'protect', return_value='encrypted'), patch.object(app.time, 'time_ns', return_value=12345):
+                report = app.import_tokens(token(sub=A) + '\n' + token(sub=C), launch=True)
+            self.assertEqual(report['saved'], 2, report)
+            self.assertTrue(report['launched'], report)
+            backups = Path(app.os.environ['LOCALAPPDATA']) / 'SteamTokenClient' / 'Backups'
+            self.assertEqual(len(list(backups.iterdir())), 3)

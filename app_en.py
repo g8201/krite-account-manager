@@ -21,6 +21,7 @@ from functools import lru_cache
 import struct
 import customtkinter as ctk
 import zlib
+import uuid
 from tkinter import messagebox
 from PIL import Image, ImageDraw
 from update_client import REPOSITORY
@@ -535,7 +536,7 @@ def install_token(token, login, *, launch=True, manage_client=True):
     entry.setdefault('PersonaName', login)
     cache_key = format(zlib.crc32(login.encode('utf-8')) & 4294967295, 'x') + '1'
     branch(documents[2], 'MachineUserConfigStore', 'Software', 'Valve', 'Steam', 'ConnectCache')[cache_key] = encrypted
-    backup = Path(os.environ['LOCALAPPDATA']) / 'SteamTokenClient' / 'Backups' / str(time.time_ns())
+    backup = Path(os.environ['LOCALAPPDATA']) / 'SteamTokenClient' / 'Backups' / (str(time.time_ns()) + '-' + uuid.uuid4().hex)
     backup.mkdir(parents=True)
     original = {}
     for i, path in enumerate(paths):
@@ -785,7 +786,7 @@ class Accounts:
             if persona_path is not None:
                 paths += (persona_path,)
         originals = {path: path.read_bytes() if path.exists() else None for path in paths}
-        backup = Path(os.environ['LOCALAPPDATA']) / 'SteamTokenClient' / 'Backups' / str(time.time_ns())
+        backup = Path(os.environ['LOCALAPPDATA']) / 'SteamTokenClient' / 'Backups' / (str(time.time_ns()) + '-' + uuid.uuid4().hex)
         backup.mkdir(parents=True)
         for index, (path, raw) in enumerate(originals.items()):
             if raw is not None:
