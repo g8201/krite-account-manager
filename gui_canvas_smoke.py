@@ -98,6 +98,8 @@ def check(out=None):
             assert root.toast_title.cget('text')=='Группы',root.toast_title.cget('text')
             assert '1–60' in root.toast_detail.cget('text')
             assert root.toast_title.cget('text')!='Ошибка входа'
+            root.set_status('Network unavailable','error')
+            assert root.toast_title.cget('text') == 'Не удалось выполнить действие'
             root.dismiss_toast()
             root.tabs.set('Аккаунты');pump(180)
             assert all(view.visible[sid] is slot for sid,slot in before.items())
@@ -108,6 +110,10 @@ def check(out=None):
                 ctk.set_widget_scaling(scale);ctk.set_window_scaling(scale)
                 root.geometry('1000x700+0+0');pump(280)
                 assert len(view.visible)>0
+                assert view.content_height == round(len(view.rows)*80*scale)
+                view.scroll('moveto',1);pump(50)
+                assert view.rows[-1]['steam_id'] in view.visible, 'DPI must retain the entire scroll range'
+                view.scroll('moveto',0);pump(50)
                 for sid,slot in view.visible.items():
                     assert slot['photo'].width()==round(42*scale)
             ctk.set_widget_scaling(1);ctk.set_window_scaling(1)
