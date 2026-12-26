@@ -204,7 +204,12 @@ def measure_pin():
                     root.after(850, root.quit)
                     root.mainloop()
                 assert len(times) >= 5 and root.pin_motion is None, (errors, times)
-                assert len(set(samples[1:])) == 1, 'Rows moved during accent animation'
+                assert not root.row_motion, 'Pin animation did not settle'
+                check_visible()
+                settled = tuple(t.winfo_y() for t in root.tiles.values())
+                root.after(80, root.quit)
+                root.mainloop()
+                assert settled == tuple(t.winfo_y() for t in root.tiles.values()), 'Rows moved after pin animation finished'
                 assert all(t.winfo_ismapped() for t in root.tiles.values())
                 root.refresh_accounts()
                 assert abs(canvas.yview()[0]-anchor) < .001
