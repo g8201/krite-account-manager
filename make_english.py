@@ -24,6 +24,26 @@ TRANSLATIONS = {
     'Ошибка проверки Steam · ': 'Steam check error · ',
     'Steam запущен · вход не подтверждён': 'Steam running · sign-in unconfirmed',
     'Процесс запуска Steam завершён · код ': 'Steam launcher exited · code ',
+
+    'Слишком большой пакет: максимум 4 МБ.': 'Batch too large: maximum 4 MB.',
+    'Вставьте от 1 до 1000 токенов, каждый с новой строки.': 'Paste 1 to 1000 tokens, one per line.',
+    'Некорректный или просроченный токен': 'Malformed or expired token',
+    'Массовая загрузка': 'Bulk import',
+    'Каждый токен с новой строки. Открытый Steam будет закрыт перед сохранением.': 'One token per line. Running Steam will be closed before saving.',
+    'Без запуска Steam': 'Without launching Steam',
+    'С запуском Steam': 'Launch Steam after saving',
+    'Один запуск для последнего сохранённого аккаунта': 'One launch for the last saved account',
+    'Сохранить пакет': 'Save batch',
+    'Сохраняю пакет…': 'Saving batch…',
+    'Сохранено: ': 'Saved: ',
+    ' · Повторы: ': ' · Duplicates: ',
+    ' · Ошибки: ': ' · Errors: ',
+    'Сохранён': 'Saved',
+    'Повтор': 'Duplicate',
+    'Ошибка': 'Error',
+    '\nSteam запущен. Вход ещё не проверен.': '\nSteam launched. Sign-in has not been verified.',
+    'Сохранение пакета: ': 'Saving batch: ',
+
     'Аккаунт невалид · вход не завершён': 'Account invalid · sign-in incomplete',
     'Нужен полный JWT из трёх частей.': 'A complete three-part JWT is required.',
     'Неверное содержимое токена.': 'Invalid token payload.',
@@ -141,3 +161,4 @@ def build():
 
 if __name__ == '__main__':
     build()
+

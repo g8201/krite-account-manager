@@ -24,6 +24,11 @@ def check():
             context.enter_context(patch('ban_status.public_status', return_value={'vac':False}))
             root = App()
             root.update()
+            root.tabs.set('Bulk import')
+            root.update()
+            assert root.bulk_tokens.winfo_viewable()
+            assert root.bulk_save.cget('text') == 'Save batch'
+            root.tabs.set('Accounts')
             assert LANGUAGE == 'en'
             assert root.add_button.cget('text') == '+  Add account'
             assert root.enter.cget('text') == 'Sign in with token'
@@ -51,3 +56,4 @@ def check():
 
 if __name__ == '__main__':
     check()
+

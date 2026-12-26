@@ -478,13 +478,13 @@ def preparation_error(error):
         return 'Could not prepare sign-in: ' + detail + target + (f' (code {code})' if code else '')
     return 'Sign-in preparation error (' + type(error).__name__ + ')'
 
-def install_token(token, login):
+def install_token(token, login, *, launch=True, manage_client=True):
     if sys.platform != 'win32':
         raise OSError('Windows and an installed Steam client are required.')
     import winreg
     data = claims(token)
     requested_login = login.strip()
-    login = requested_login or 'user_' + data['sub'][-6:]
+    login = requested_login or 'user_' + (data['sub'][-6:] if launch else data['sub'])
     if not re.fullmatch('[A-Za-z0-9_]{2,64}', login):
         raise ValueError('Login must have 2–64 Latin letters, digits or _.')
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, 'Software\\Valve\\Steam') as key:
@@ -499,22 +499,24 @@ def install_token(token, login):
             previous_login = next((value for key, value in known.items() if key.casefold() == 'accountname'), '')
             if isinstance(previous_login, str) and previous_login.strip():
                 login = previous_login.strip()
-    close_steam(executable)
-    previous_pid = active_session()[0]
+    if manage_client:
+        close_steam(executable)
+    previous_pid = active_session()[0] if launch else 0
     encrypted = protect(token, login)
     paths = [steam / 'config' / 'config.vdf', steam / 'config' / 'loginusers.vdf', Path(os.environ['LOCALAPPDATA']) / 'Steam' / 'local.vdf']
     documents = [parse_vdf(p.read_text(encoding='utf-8-sig')) if p.exists() else {} for p in paths]
-    persona_path, persona_document, warning = optional_invisible_preferences(steam, data['sub'])
+    persona_path, persona_document, warning = optional_invisible_preferences(steam, data['sub']) if launch else (None, None, '')
     if persona_path is not None:
         paths.append(persona_path)
         documents.append(persona_document)
-    disable_chooser(documents[0])
+    if launch:
+        disable_chooser(documents[0])
     account = branch(documents[0], 'InstallConfigStore', 'Software', 'Valve', 'Steam', 'Accounts').setdefault(login, {})
     if not isinstance(account, dict):
         raise ValueError('Steam account entry is corrupted.')
     account['SteamID'] = data['sub']
     users = branch(documents[1], 'users')
-    for user in users.values():
+    for user in users.values() if launch else ():
         if isinstance(user, dict):
             user['MostRecent'] = '0'
             for field in list(user):
@@ -524,7 +526,12 @@ def install_token(token, login):
     entry = users.setdefault(data['sub'], {})
     if not isinstance(entry, dict):
         raise ValueError('Steam user entry is corrupted.')
-    entry.update(AccountName=login, RememberPassword='1', AllowAutoLogin='1', MostRecent='1', AutoLogin='1', WantsOfflineMode='0', SkipOfflineModeWarning='0', Timestamp=str(int(time.time())))
+    entry.update(AccountName=login, RememberPassword='1', AllowAutoLogin='1', Timestamp=str(int(time.time())))
+    if launch:
+        entry.update(MostRecent='1', AutoLogin='1', WantsOfflineMode='0', SkipOfflineModeWarning='0')
+    else:
+        entry.setdefault('MostRecent', '0')
+        entry.setdefault('AutoLogin', '0')
     entry.setdefault('PersonaName', login)
     cache_key = format(zlib.crc32(login.encode('utf-8')) & 4294967295, 'x') + '1'
     branch(documents[2], 'MachineUserConfigStore', 'Software', 'Valve', 'Steam', 'ConnectCache')[cache_key] = encrypted
@@ -559,9 +566,10 @@ def install_token(token, login):
                     if path != persona_path:
                         raise
                     warning = 'Invisible status not applied: Steam settings unavailable'
-            winreg.SetValueEx(key, 'AutoLoginUser', 0, winreg.REG_SZ, login)
-            winreg.SetValueEx(key, 'RememberPassword', 0, winreg.REG_DWORD, 1)
-            subprocess.Popen([str(executable)], cwd=steam)
+            if launch:
+                winreg.SetValueEx(key, 'AutoLoginUser', 0, winreg.REG_SZ, login)
+                winreg.SetValueEx(key, 'RememberPassword', 0, winreg.REG_DWORD, 1)
+                subprocess.Popen([str(executable)], cwd=steam)
         except Exception:
             for path in reversed(changed):
                 if original[path] is None:
@@ -578,6 +586,48 @@ def install_token(token, login):
                         pass
             raise
     return {'backup': str(backup), 'steam_id': data['sub'], 'previous_pid': previous_pid, 'warning': warning}
+
+def import_tokens(text, *, launch=False, progress=None):
+    """Save each unique account once. Reports contain no credential values."""
+    if len(text) > 4 * 1024 * 1024:
+        raise ValueError('Batch too large: maximum 4 MB.')
+    lines = [(number, line.strip()) for number, line in enumerate(text.splitlines(), 1) if line.strip()]
+    if not lines or len(lines) > 1000:
+        raise ValueError('Paste 1 to 1000 tokens, one per line.')
+    rows, pending, seen = ([], [], set())
+    for number, token in lines:
+        try:
+            data = claims(token)
+        except Exception:
+            rows.append((number, 'error', 'Malformed or expired token'))
+            continue
+        sid = data['sub']
+        if sid in seen:
+            rows.append((number, 'duplicate', sid))
+            continue
+        seen.add(sid)
+        pending.append((number, sid, token))
+    saved = []
+    if pending:
+        root = steam_root()
+        close_steam(root / 'steam.exe')
+        for number, sid, token in pending:
+            try:
+                install_token(token, '', launch=False, manage_client=False)
+            except Exception as error:
+                rows.append((number, 'error', preparation_error(error)))
+            else:
+                rows.append((number, 'saved', sid))
+                saved.append(sid)
+            if progress is not None:
+                progress(len(rows), len(lines))
+    launch_error = ''
+    if launch and saved:
+        try:
+            Accounts(root).change(saved[-1])
+        except Exception as error:
+            launch_error = preparation_error(error)
+    return {'rows': sorted(rows), 'saved': len(saved), 'duplicates': sum((row[1] == 'duplicate' for row in rows)), 'errors': sum((row[1] == 'error' for row in rows)), 'launched': bool(launch and saved and (not launch_error)), 'launch_error': launch_error}
 
 def steam_root():
     if sys.platform != 'win32':
@@ -633,7 +683,7 @@ class Accounts:
         state = self.load()
         removed = set(state['removed'])
         if restore is not None:
-            removed.discard(restore)
+            removed.difference_update([restore] if isinstance(restore, str) else restore)
         users = branch(self.document(), 'users')
         for sid, raw in users.items():
             if not re.fullmatch('7656119\\d{10}', sid) or not isinstance(raw, dict):
@@ -1208,9 +1258,16 @@ class App(ctk.CTk):
         self.add_button.grid(row=0, column=3, rowspan=2, padx=(10, 16))
         self.update_button = ctk.CTkButton(header, text='Check for updates', width=165, height=38, corner_radius=12, fg_color=self.CARD, border_width=1, border_color=self.EDGE, hover_color=self.CARD_HOVER, command=self.update_action)
         self.update_button.grid(row=0, column=2, rowspan=2, padx=(10, 0))
-        tools = ctk.CTkFrame(self, height=54, corner_radius=0, fg_color=self.BG)
+        self.tabs = ctk.CTkTabview(self, fg_color=self.BG, segmented_button_selected_color='#76539c', segmented_button_selected_hover_color=self.ACCENT)
+        self.tabs.grid(row=1, column=0, rowspan=2, sticky='nsew', padx=19, pady=(0, 6))
+        accounts_tab = self.tabs.add('Accounts')
+        accounts_tab.columnconfigure(0, weight=1)
+        accounts_tab.rowconfigure(1, weight=1)
+        bulk_tab = self.tabs.add('Bulk import')
+        self.build_bulk_tab(bulk_tab)
+        tools = ctk.CTkFrame(accounts_tab, height=54, corner_radius=0, fg_color=self.BG)
         self.tools_panel = tools
-        tools.grid(row=1, column=0, sticky='ew', padx=30, pady=(0, 4))
+        tools.grid(row=0, column=0, sticky='ew', padx=11, pady=(0, 4))
         tools.grid_propagate(False)
         tools.columnconfigure(2, weight=1)
         ctk.CTkLabel(tools, text='Accounts', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 18, 'bold')).grid(row=0, column=0, sticky='w')
@@ -1227,8 +1284,8 @@ class App(ctk.CTk):
         self.pin_filter.grid(row=0, column=2, sticky='w', padx=(14, 0))
         self.ban_check = ctk.CTkButton(tools, text='Check bans', width=126, height=36, corner_radius=12, fg_color='#473368', hover_color='#60428b', command=self.check_bans)
         self.ban_check.grid(row=0, column=5, padx=(8, 0))
-        self.account_list = AccountList(self, fg_color='transparent', scrollbar_button_color='#403853', scrollbar_button_hover_color='#a57bc4')
-        self.account_list.grid(row=2, column=0, sticky='nsew', padx=(20, 13), pady=(0, 10))
+        self.account_list = AccountList(accounts_tab, fg_color='transparent', scrollbar_button_color='#403853', scrollbar_button_hover_color='#a57bc4')
+        self.account_list.grid(row=1, column=0, sticky='nsew', padx=(0, 0), pady=(0, 10))
         self.token_bar = ctk.CTkFrame(self, corner_radius=17, fg_color=self.CARD, border_width=1, border_color=self.EDGE)
         self.token_bar.grid(row=3, column=0, sticky='ew', padx=26, pady=(0, 12))
         self.token_bar.columnconfigure(0, weight=1)
@@ -1270,6 +1327,101 @@ class App(ctk.CTk):
         self.gc_job = self.after(2000, self.collect_ui_cycles)
         if sys.platform == 'win32':
             self.after(350, self.check_updates)
+
+    def build_bulk_tab(self, tab):
+        tab.columnconfigure(0, weight=1)
+        tab.rowconfigure(2, weight=1)
+        ctk.CTkLabel(tab, text='One token per line. Running Steam will be closed before saving.', text_color=self.MUTED, anchor='w').grid(row=0, column=0, sticky='ew', padx=14, pady=8)
+        self.bulk_mode = tk.StringVar(value='save')
+        modes = ctk.CTkFrame(tab, fg_color='transparent')
+        modes.grid(row=1, column=0, sticky='ew', padx=14, pady=6)
+        ctk.CTkRadioButton(modes, text='Without launching Steam', variable=self.bulk_mode, value='save', fg_color=self.ACCENT).pack(side='left', padx=(0, 24))
+        ctk.CTkRadioButton(modes, text='Launch Steam after saving', variable=self.bulk_mode, value='launch', fg_color=self.ACCENT).pack(side='left')
+        ctk.CTkLabel(modes, text='One launch for the last saved account', text_color=self.MUTED).pack(side='left', padx=18)
+        self.bulk_tokens = ctk.CTkTextbox(tab, corner_radius=14, fg_color='#17131f', border_width=1, border_color=self.EDGE, font=ctk.CTkFont('Consolas', 12))
+        self.bulk_tokens.grid(row=2, column=0, sticky='nsew', padx=14, pady=8)
+        self.bulk_tokens.bind('<Control-KeyPress>', self.bulk_clipboard_event, add='+')
+        self.bulk_save = ctk.CTkButton(tab, text='Save batch', height=38, fg_color='#76539c', hover_color=self.ACCENT, command=self.start_bulk)
+        self.bulk_save.grid(row=3, column=0, sticky='w', padx=14, pady=6)
+        self.bulk_result = ctk.CTkTextbox(tab, height=96, corner_radius=12, state='disabled')
+        self.bulk_result.grid(row=4, column=0, sticky='ew', padx=14, pady=(6, 12))
+
+    def bulk_clipboard_event(self, event, platform=None):
+        action = clipboard_shortcut(event, platform)
+        if action is None:
+            return None
+        widget = self.bulk_tokens
+        try:
+            selected = widget.tag_ranges('sel')
+            if action == 'all':
+                widget.tag_add('sel', '1.0', 'end-1c')
+            elif action == 'paste':
+                value = self.clipboard_get()
+                if selected:
+                    widget.delete('sel.first', 'sel.last')
+                widget.insert('insert', value)
+            elif action in ('copy', 'cut') and selected:
+                self.clipboard_clear()
+                self.clipboard_append(widget.get('sel.first', 'sel.last'))
+                if action == 'cut':
+                    widget.delete('sel.first', 'sel.last')
+        except tk.TclError:
+            pass
+        return 'break'
+
+    def start_bulk(self):
+        if self.busy:
+            return
+        text = self.bulk_tokens.get('1.0', 'end-1c')
+        launch = self.bulk_mode.get() == 'launch'
+        self.validation_cancel.set()
+        self.ticket += 1
+        ticket = self.ticket
+        self.busy = True
+        self.enter.configure(state='disabled')
+        self.bulk_save.configure(state='disabled')
+        self.bulk_tokens.configure(state='disabled')
+        self.set_status('Saving batch…', 'progress')
+
+        def worker():
+            try:
+                result = import_tokens(text, launch=launch, progress=lambda done, total: self.messages.put(('bulk_progress', ticket, (done, total))))
+            except Exception as error:
+                self.messages.put(('bulk_error', ticket, preparation_error(error)))
+            else:
+                self.messages.put(('bulk_done', ticket, result))
+        threading.Thread(target=worker, daemon=False).start()
+
+    def finish_bulk(self, report):
+        self.release_preparation()
+        self.bulk_save.configure(state='normal')
+        self.bulk_tokens.configure(state='normal')
+        if isinstance(report, str):
+            summary, details, kind = (report, report, 'error')
+        else:
+            summary = f"Saved: {report['saved']} · Duplicates: {report['duplicates']} · Errors: {report['errors']}"
+            labels = {'saved': 'Saved', 'duplicate': 'Duplicate', 'error': 'Error'}
+            details = summary + '\n' + '\n'.join((f'{number}. {labels[state]} · {detail}' for number, state, detail in report['rows']))
+            if report['launched']:
+                details += '\nSteam launched. Sign-in has not been verified.'
+            if report['launch_error']:
+                details += '\n' + report['launch_error']
+            kind = 'success' if report['saved'] and (not report['errors']) and (not report['launch_error']) else 'pending'
+            lines = self.bulk_tokens.get('1.0', 'end-1c').splitlines()
+            failed = {number for number, state, _ in report['rows'] if state == 'error'}
+            self.bulk_tokens.delete('1.0', 'end')
+            self.bulk_tokens.insert('1.0', '\n'.join((line for number, line in enumerate(lines, 1) if number in failed)))
+        self.bulk_result.configure(state='normal')
+        self.bulk_result.delete('1.0', 'end')
+        self.bulk_result.insert('1.0', details)
+        self.bulk_result.configure(state='disabled')
+        self.set_status(summary, kind)
+        restored = [detail for _, state, detail in report['rows'] if state == 'saved'] if isinstance(report, dict) else None
+        self.refresh_accounts(force=True, restore=restored)
+        if self.next_request is not None:
+            sid, remove = self.next_request
+            self.next_request = None
+            self.launch_operation(sid, remove=remove)
 
     def update_action(self):
         if self.update_ready is not None:
@@ -2131,6 +2283,13 @@ class App(ctk.CTk):
                         self.set_status('Could not check for updates' if error else 'Already up to date', 'error' if error else 'success')
                     continue
                 if identifier != self.ticket:
+                    continue
+                if stage == 'bulk_progress':
+                    done, total = payload
+                    self.status.configure(text=f'Saving batch: {done} / {total}')
+                    continue
+                if stage in ('bulk_done', 'bulk_error'):
+                    self.finish_bulk(payload)
                     continue
                 if stage == 'prepared':
                     sid, remove, is_token = payload

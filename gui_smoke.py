@@ -41,6 +41,39 @@ def check():
         root.report_callback_exception = lambda *args: errors.append(args)
         root.geometry('+0+0')
         root.update()
+        root.tabs.set('Массовая загрузка')
+        root.update()
+        assert root.bulk_tokens.winfo_viewable()
+        from types import SimpleNamespace
+        paste = SimpleNamespace(state=4, keycode=86, keysym='Cyrillic_em')
+        root.clipboard_clear()
+        root.clipboard_append('first\nsecond')
+        root.bulk_clipboard_event(paste, platform='win32')
+        assert root.bulk_tokens.get('1.0', 'end-1c') == 'first\nsecond'
+        root.bulk_tokens.tag_add('sel', '1.0', 'end-1c')
+        root.bulk_clipboard_event(paste, platform='win32')
+        assert root.bulk_tokens.get('1.0', 'end-1c') == 'first\nsecond'
+        root.bulk_tokens.delete('1.0', 'end')
+        assert root.bulk_mode.get() == 'save'
+        root.bulk_mode.set('launch')
+        assert root.bulk_mode.get() == 'launch'
+        root.bulk_tokens.insert('1.0', 'synthetic input')
+        report = {'rows': [(1, 'saved', A)], 'saved': 1, 'duplicates': 0, 'errors': 0,
+                  'launched': False, 'launch_error': ''}
+        with patch('app.import_tokens', return_value=report) as imported:
+            root.start_bulk()
+            deadline = time.monotonic() + 3
+            while root.busy and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.02)
+            assert not root.busy
+            imported.assert_called_once()
+            assert imported.call_args.kwargs['launch'] is True
+        assert root.bulk_tokens.get('1.0', 'end-1c') == ''
+        assert 'Сохранено: 1' in root.bulk_result.get('1.0', 'end-1c')
+        launch.assert_not_called()
+        root.tabs.set('Аккаунты')
+        root.update()
         initial_phase = root.phase
         end = time.monotonic() + .6
         while time.monotonic() < end:
@@ -65,6 +98,17 @@ def check():
                     assert widget.winfo_y() + widget.winfo_height() <= parent.winfo_height() + 2, str(widget)
                 bounds(widget)
         bounds(root)
+        root.tabs.set('Массовая загрузка')
+        root.geometry('900x600+0+0')
+        root.update()
+        bounds(root)
+        root.tabs.set('Аккаунты')
+        root.geometry('1080x720+0+0')
+        root.update()
+        time.sleep(.15)
+        root.update()
+        root.tabs.set('Аккаунты')
+        root.update()
         assert not hasattr(root, 'login')
         assert not hasattr(root, 'show_token')
         root.toggle_tokenbar()
@@ -514,3 +558,4 @@ def check():
 
 if __name__ == '__main__':
     raise SystemExit(check())
+
