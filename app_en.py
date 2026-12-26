@@ -1624,7 +1624,7 @@ class App(ctk.CTk):
             self.refresh_groups_ui()
             self.render_accounts()
         except (ValueError, OSError) as error:
-            self.set_status(preparation_error(error), 'error')
+            self.set_status(preparation_error(error), 'error', context='groups')
 
     def build_bulk_tab(self, tab):
         tab.columnconfigure(0, weight=1)
@@ -2228,7 +2228,8 @@ class App(ctk.CTk):
         frame.paste(self.wave.crop((offset, 0, offset + w, h)), (0, 0), self.wave_mask)
         self.wave_photo.paste(frame)
 
-    def set_status(self, text, kind='neutral', account_sid=None):
+    def set_status(self, text, kind='neutral', account_sid=None, context=None):
+        self.toast_context = context
         nickname = None
         if kind == 'success' and account_sid:
             row = next((item for item in self.account_rows if item['steam_id'] == account_sid), {})
@@ -2316,9 +2317,11 @@ class App(ctk.CTk):
         self.toast_text = (text, kind)
         self.toast_kind = kind
         self.toast_color = color
-        self.toast_title.configure(text={'progress': 'Steam sign-in', 'success': 'Done', 'error': 'Action failed', 'invalid': 'Sign-in incomplete', 'pending': 'Waiting'}[kind], text_color=color)
-        if kind == 'error' and self.tabs.get() == 'Groups':
+        self.toast_title.configure(text={'progress': 'Working', 'success': 'Done', 'error': 'Action failed', 'invalid': 'Sign-in incomplete', 'pending': 'Waiting'}[kind], text_color=color)
+        if kind == 'error' and getattr(self, 'toast_context', None) == 'groups':
             self.toast_title.configure(text='Groups')
+        if getattr(self, 'toast_context', None) == 'login':
+            self.toast_title.configure(text='Steam sign-in')
         if text in (LOGIN_PROMPT, FAILED_LOGIN):
             self.toast_title.configure(text='Steam sign-in')
         self.toast_badge.configure(fg_color=self.blend('#292439', color, 0.12), border_color=self.blend('#41374b', color, 0.65))
@@ -2497,7 +2500,7 @@ class App(ctk.CTk):
                     self.opening_sid = None
                     sid, kind, text = payload
                     self.release_preparation()
-                    self.set_status(text, kind, sid if kind == 'success' else None)
+                    self.set_status(text, kind, sid if kind == 'success' else None, context='login')
                     if self.accounts is not None and sid is not None:
                         try:
                             self.accounts.mark_result(sid, kind)
