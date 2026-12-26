@@ -23,6 +23,8 @@ jobs:
           $version = "1.0.$env:GITHUB_RUN_NUMBER"
           Set-Content -Path build_info.py -Value "VERSION = '$version'" -Encoding utf8
           python -m pip install -r requirements-build.txt
+          git apply --check ui-preview/Krite-UI.patch
+          git apply ui-preview/Krite-UI.patch
           python make_english.py
           python -m unittest discover -s . -q
           if ($LASTEXITCODE -ne 0) { throw "Unit tests failed" }
