@@ -45,6 +45,10 @@ Filename: "{app}\krite-account-manager-en.exe"; Description: "{cm:LaunchProgram,
 Filename: "{app}\krite-account-manager.exe"; Flags: nowait skipifnotsilent; Languages: russian; Check: IsKriteUpdate
 Filename: "{app}\krite-account-manager-en.exe"; Flags: nowait skipifnotsilent; Languages: english; Check: IsKriteUpdate
 
+[CustomMessages]
+russian.KriteLocked=Не удалось обновить Krite. Закройте все окна Krite и повторите обновление. Если ошибка повторится, проверьте доступ к папке установки.
+english.KriteLocked=Krite could not update. Close all Krite windows and try again. If this persists, check access to the installation folder.
+
 [Code]
 function SetEnvironmentVariable(Name, Value: String): Integer;
   external 'SetEnvironmentVariableW@kernel32.dll stdcall';
@@ -68,4 +72,44 @@ function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := ((PageID = wpSelectTasks) or (PageID = wpReady)) and
     FileExists(ExpandConstant('{app}\krite-account-manager.exe'));
+end;
+
+function OpenExistingFile(Name: String; Access, Share, Security, Disposition, Flags, Template: LongWord): Integer;
+  external 'CreateFileW@kernel32.dll stdcall';
+function ReleaseFile(Handle: Integer): Integer;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function ReadyForUpdate(const Path: String): Boolean;
+var
+  Handle: Integer;
+begin
+  Result := True;
+  if not FileExists(Path) then Exit;
+  { GENERIC_WRITE, exclusive, OPEN_EXISTING. Never truncate or modify the file. }
+  Handle := OpenExistingFile(Path, $40000000, 0, 0, 3, 0, 0);
+  Result := Handle <> -1;
+  if Result then ReleaseFile(Handle);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Attempt: Integer;
+  RussianExe, EnglishExe: String;
+begin
+  Result := '';
+  if not IsKriteUpdate then Exit;
+  RussianExe := ExpandConstant('{app}\krite-account-manager.exe');
+  EnglishExe := ExpandConstant('{app}\krite-account-manager-en.exe');
+  { The PyInstaller parent may outlive the GUI. Wait before Restart Manager runs. }
+  for Attempt := 0 to 150 do
+  begin
+    if ReadyForUpdate(RussianExe) and ReadyForUpdate(EnglishExe) then
+    begin
+      Log('Krite executables ready for update');
+      Exit;
+    end;
+    if Attempt = 0 then Log('Waiting for Krite executables to be released');
+    if Attempt < 150 then Sleep(200);
+  end;
+  Result := CustomMessage('KriteLocked');
 end;

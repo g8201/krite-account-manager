@@ -54,11 +54,27 @@ jobs:
           $first = Start-Process -FilePath $setup -ArgumentList $options -PassThru
           $first.WaitForExit()
           if ($first.ExitCode -ne 0) { throw "First installation failed" }
+          $running = Start-Process -FilePath "$dest\krite-account-manager.exe" -PassThru
+          $oldWindow = $null
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Milliseconds 500
+            $oldWindow = Get-Process -Name 'krite-account-manager' -ErrorAction SilentlyContinue |
+              Where-Object { $_.Path -eq "$dest\krite-account-manager.exe" -and $_.MainWindowTitle -eq 'krite account manager' } |
+              Select-Object -First 1
+            if ($oldWindow) { break }
+          }
+          if (-not $oldWindow) { throw "Initial window did not open" }
+          $log = "$env:RUNNER_TEMP\krite-upgrade.log"
           $env:_PYI_APPLICATION_HOME_DIR = "$env:RUNNER_TEMP\missing-bundle"
           $env:_PYI_ARCHIVE_FILE = "$dest\krite-account-manager.exe"
           $env:_PYI_PARENT_PROCESS_LEVEL = '1'
-          $upgrade = Start-Process -FilePath $setup -ArgumentList "$options /KRITEUPDATE" -PassThru
-          $upgrade.WaitForExit()
+          $upgrade = Start-Process -FilePath $setup -ArgumentList "$options /KRITEUPDATE /LOG=`"$log`"" -PassThru
+          Start-Sleep -Seconds 6
+          $null = $oldWindow.CloseMainWindow()
+          if (-not $running.WaitForExit(20000)) { throw "Original Krite did not exit" }
+          if (-not $upgrade.WaitForExit(60000)) { throw "Upgrade stalled after closing Krite" }
+          if (-not (Select-String -Path $log -SimpleMatch 'Waiting for Krite executables' -Quiet)) { throw "Wait path was not exercised" }
+          Write-Host "Installer waited for open Krite window"
           if ($upgrade.ExitCode -ne 0) { throw "Silent update failed" }
           for ($i = 0; $i -lt 60; $i++) {
             Start-Sleep -Milliseconds 500
