@@ -3,6 +3,10 @@ import ast
 from pathlib import Path
 
 TRANSLATIONS = {
+    'Выберите аккаунт': 'Select an account',
+    'Аккаунты группы': 'Group accounts',
+    'В группе пока нет аккаунтов': 'No accounts in this group yet',
+
     'Не удалось прочитать сохранённый токен. Добавьте аккаунт повторно.': 'Could not read the saved token. Add the account again.',
     'Сохранённый токен отсутствует. Повторите массовую загрузку.': 'Saved token is missing. Repeat bulk import.',
     'SteamID сохранённого токена не совпадает с аккаунтом.': 'Saved token SteamID does not match the account.',

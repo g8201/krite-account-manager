@@ -1441,26 +1441,141 @@ class App(ctk.CTk):
     def build_groups_tab(self, tab):
         self.group_ids = {}
         self.group_names = {}
+        self.group_avatar_labels = {}
+        self.group_card_frames = {}
+        self.group_pages = [0, 0]
+        self.group_card_signature = None
+        self.group_account = tk.StringVar(value='')
         tab.columnconfigure(0, weight=1)
-        tab.rowconfigure(5, weight=1)
-        self.group_pick = ctk.CTkOptionMenu(tab, values=['Select a group.'], command=self.select_group)
-        self.group_pick.grid(row=0, column=0, sticky='ew', padx=16, pady=10)
-        self.group_name = ctk.CTkEntry(tab, placeholder_text='Group name', height=38)
-        self.group_name.grid(row=1, column=0, sticky='ew', padx=16, pady=6)
+        tab.rowconfigure(2, weight=1)
+        panel = ctk.CTkFrame(tab, corner_radius=18, fg_color=self.CARD, border_width=1, border_color=self.EDGE)
+        panel.grid(row=0, column=0, sticky='ew', padx=8, pady=(8, 10))
+        panel.columnconfigure((0, 1), weight=1, uniform='fields')
+        menu_style = dict(height=36, corner_radius=11, fg_color='#30244d', button_color='#51387a', button_hover_color='#634595', text_color=self.TEXT, dropdown_fg_color=self.CARD, dropdown_hover_color=self.CARD_HOVER, dropdown_text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 12))
+        self.group_pick = ctk.CTkOptionMenu(panel, values=['Select a group.'], command=self.select_group, **menu_style)
+        self.group_pick.grid(row=0, column=0, sticky='ew', padx=(14, 7), pady=12)
+        self.group_name = ctk.CTkEntry(panel, placeholder_text='Group name', height=36, corner_radius=11, fg_color='#191725', border_color=self.EDGE, text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 12))
+        self.group_name.grid(row=0, column=1, sticky='ew', padx=(7, 14), pady=12)
+        self.group_name.bind('<Control-KeyPress>', lambda event: self.clipboard_event(event, self.group_name), add='+')
+        self.group_name.bind('<Return>', lambda _: self.group_action('create'))
         buttons = ctk.CTkFrame(tab, fg_color='transparent')
-        buttons.grid(row=2, column=0, sticky='w', padx=16, pady=6)
-        for title, action in [('Create group', 'create'), ('Rename', 'rename'), ('Delete group', 'delete')]:
-            ctk.CTkButton(buttons, text=title, command=lambda a=action: self.group_action(a), fg_color='#76539c').pack(side='left', padx=(0, 8))
-        self.group_account = ctk.CTkOptionMenu(tab, values=['No saved accounts'])
-        self.group_account.grid(row=3, column=0, sticky='ew', padx=16, pady=10)
-        buttons = ctk.CTkFrame(tab, fg_color='transparent')
-        buttons.grid(row=4, column=0, sticky='w', padx=16, pady=6)
-        ctk.CTkButton(buttons, text='Add to group', command=lambda: self.group_action('assign'), fg_color='#76539c').pack(side='left', padx=(0, 8))
-        ctk.CTkButton(buttons, text='Remove from group', command=lambda: self.group_action('unassign'), fg_color='#76539c').pack(side='left')
-        self.group_members = ctk.CTkTextbox(tab, state='disabled')
-        self.group_members.grid(row=5, column=0, sticky='nsew', padx=16, pady=10)
+        buttons.grid(row=1, column=0, sticky='ew', padx=8, pady=(0, 10))
+        buttons.columnconfigure((0, 1, 2), weight=1, uniform='actions')
+        for column, (title, action) in enumerate([('Create group', 'create'), ('Rename', 'rename'), ('Delete group', 'delete')]):
+            ctk.CTkButton(buttons, text=title, height=34, corner_radius=11, fg_color='#3a305a', hover_color='#594580', border_width=1, border_color='#554577', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 12), command=lambda a=action: self.group_action(a)).grid(row=0, column=column, sticky='ew', padx=(0 if column == 0 else 5, 0 if column == 2 else 5))
+        columns = ctk.CTkFrame(tab, fg_color='transparent')
+        columns.grid(row=2, column=0, sticky='nsew', padx=8, pady=(0, 8))
+        columns.columnconfigure((0, 1), weight=1, uniform='lists')
+        columns.rowconfigure(0, weight=1)
+        self.group_lists, self.group_page_labels, self.group_page_buttons = ([], [], [])
+        for column, title in enumerate(('Select an account', 'Group accounts')):
+            pane = ctk.CTkFrame(columns, corner_radius=18, fg_color=self.CARD, border_width=1, border_color=self.EDGE)
+            pane.grid(row=0, column=column, sticky='nsew', padx=(0, 5) if column == 0 else (5, 0))
+            pane.columnconfigure(0, weight=1)
+            pane.rowconfigure(2, weight=1)
+            heading = ctk.CTkLabel(pane, text=title, text_color=self.TEXT, anchor='w', font=ctk.CTkFont(self.display_font, 15, 'bold'))
+            heading.grid(row=0, column=0, sticky='ew', padx=14, pady=(10, 4))
+            if column == 0:
+                self.group_search = ctk.CTkEntry(pane, placeholder_text='Search accounts', height=32, corner_radius=10, fg_color='#191725', border_color=self.EDGE)
+                self.group_search.grid(row=1, column=0, sticky='ew', padx=12, pady=(0, 8))
+                self.group_search.bind('<KeyRelease>', self.group_search_changed)
+                self.group_search.bind('<Control-KeyPress>', lambda event: self.clipboard_event(event, self.group_search), add='+')
+            else:
+                self.group_member_count = ctk.CTkLabel(pane, text='0', anchor='w', text_color=self.MUTED, height=32)
+                self.group_member_count.grid(row=1, column=0, sticky='ew', padx=14, pady=(0, 8))
+            listing = ctk.CTkScrollableFrame(pane, fg_color='transparent', corner_radius=0, scrollbar_button_color='#403853', scrollbar_button_hover_color=self.ACCENT)
+            listing.grid(row=2, column=0, sticky='nsew', padx=6)
+            listing.columnconfigure(0, weight=1)
+            self.group_lists.append(listing)
+            paging = ctk.CTkFrame(pane, fg_color='transparent')
+            paging.grid(row=3, column=0, sticky='ew', padx=12, pady=4)
+            paging.columnconfigure(1, weight=1)
+            arrows = []
+            for index, direction in ((0, -1), (2, 1)):
+                button = ctk.CTkButton(paging, text='‹' if direction == -1 else '›', width=30, height=26, corner_radius=9, fg_color='#30244d', hover_color=self.CARD_HOVER, command=lambda c=column, d=direction: self.group_page(c, d))
+                button.grid(row=0, column=index)
+                arrows.append(button)
+            self.group_page_buttons.append(arrows)
+            label = ctk.CTkLabel(paging, text='1 / 1', text_color=self.MUTED, height=26)
+            label.grid(row=0, column=1)
+            self.group_page_labels.append(label)
+            action = 'assign' if column == 0 else 'unassign'
+            button = ctk.CTkButton(pane, text='Add to group' if column == 0 else 'Remove from group', height=36, corner_radius=11, fg_color='#7350d4' if column == 0 else '#3a305a', hover_color=self.ACCENT if column == 0 else '#594580', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 12), command=lambda a=action: self.group_action(a))
+            button.grid(row=4, column=0, sticky='ew', padx=12, pady=(4, 12))
+        tab.bind('<Map>', lambda _: self.after_idle(self.refresh_group_cards), add='+')
+
+    def group_search_changed(self, event=None):
+        self.group_pages[0] = 0
+        self.refresh_group_cards()
+
+    def group_page(self, column, delta):
+        self.group_pages[column] = max(0, self.group_pages[column] + delta)
+        self.refresh_group_cards()
+
+    def choose_group_account(self, sid):
+        key = next((key for key, value in self.group_accounts.items() if value == sid), '')
+        self.group_account.set(key)
+        for account, frames in self.group_card_frames.items():
+            for frame in frames:
+                frame.configure(border_color=self.ACCENT if account == sid else self.EDGE, fg_color=self.ACTIVE_CARD if account == sid else '#211d34')
+
+    def refresh_group_cards(self):
+        if self.accounts is None:
+            return
+        gid = self.group_ids.get(self.group_pick.get())
+        query = self.group_search.get().strip().casefold()
+        rows = [row for row in self.account_rows if not query or query in ' '.join((str(row.get(k, '')) for k in ('name', 'login', 'steam_id'))).casefold()]
+        members = [row for row in self.account_rows if gid and row.get('group_id') == gid]
+        self.group_member_count.configure(text=str(len(members)))
+        pages = [rows, members]
+        slices = []
+        for column, data in enumerate(pages):
+            last = max(0, (len(data) - 1) // 24)
+            self.group_pages[column] = min(self.group_pages[column], last)
+            page = self.group_pages[column]
+            self.group_page_labels[column].configure(text=f'{page + 1} / {last + 1}')
+            self.group_page_buttons[column][0].configure(state='normal' if page else 'disabled')
+            self.group_page_buttons[column][1].configure(state='normal' if page < last else 'disabled')
+            slices.append(data[page * 24:(page + 1) * 24])
+        signature = tuple((tuple(((r['steam_id'], r.get('name'), self.account_detail(r)) for r in data)) for data in slices))
+        if signature != self.group_card_signature:
+            self.group_avatar_labels = {}
+            self.group_card_frames = {}
+            for column, data in enumerate(slices):
+                listing = self.group_lists[column]
+                for widget in listing.winfo_children():
+                    widget.destroy()
+                listing._parent_canvas.yview_moveto(0)
+                if not data:
+                    ctk.CTkLabel(listing, text='No saved accounts' if column == 0 else 'No accounts in this group yet', text_color=self.MUTED, wraplength=230).grid(row=0, column=0, sticky='ew', padx=8, pady=20)
+                for index, row in enumerate(data):
+                    sid = row['steam_id']
+                    name = ' '.join(str(row.get('name') or sid).split())
+                    tile = ctk.CTkFrame(listing, height=76, corner_radius=14, border_width=1, border_color=self.EDGE, fg_color='#211d34')
+                    tile.grid(row=index, column=0, sticky='ew', padx=2, pady=(0, 6))
+                    tile.grid_propagate(False)
+                    tile.columnconfigure(1, weight=1)
+                    picture = self.avatar_images.get(sid)
+                    avatar = ctk.CTkLabel(tile, image=picture, text='' if picture else name[:1].upper(), width=42, height=42, corner_radius=0 if picture else 12, fg_color='transparent' if picture else '#604277', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 20, 'bold'))
+                    avatar.grid(row=0, column=0, rowspan=3, padx=(10, 10), pady=12)
+                    name_label = ctk.CTkLabel(tile, text=name[:38], width=1, height=22, anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 13, 'bold'))
+                    name_label.grid(row=0, column=1, sticky='ew', padx=(0, 8), pady=(6, 0))
+                    identity = ctk.CTkLabel(tile, text=sid, width=1, height=17, anchor='w', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 10))
+                    identity.grid(row=1, column=1, sticky='ew', padx=(0, 8))
+                    origin = ctk.CTkLabel(tile, text=self.account_detail(row), width=1, height=17, anchor='w', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 10))
+                    origin.grid(row=2, column=1, sticky='ew', padx=(0, 8))
+                    for widget in (tile, avatar, name_label, identity, origin):
+                        widget.bind('<Button-1>', lambda _, selected=sid: self.choose_group_account(selected), add='+')
+                    self.group_avatar_labels.setdefault(sid, []).append(avatar)
+                    self.group_card_frames.setdefault(sid, []).append(tile)
+            self.group_card_signature = signature
+        self.choose_group_account(self.group_accounts.get(self.group_account.get()))
+        if self.tabs.get() == 'Groups':
+            for sid in self.group_avatar_labels:
+                self.request_avatar(sid)
 
     def select_group(self, name):
+        self.group_pages[1] = 0
         self.group_name.delete(0, 'end')
         if name in self.group_ids:
             self.group_name.insert(0, name)
@@ -1481,17 +1596,9 @@ class App(ctk.CTk):
         if selected not in filters:
             self.group_filter.set('All groups')
         self.group_accounts = {row['steam_id'] + ' · ' + str(row.get('name', '')): row['steam_id'] for row in self.account_rows}
-        values = list(self.group_accounts) or ['No saved accounts']
-        selected = self.group_account.get()
-        self.group_account.configure(values=values)
-        if selected not in values:
-            self.group_account.set(values[0])
-        gid = self.group_ids.get(self.group_pick.get())
-        members = [self.account_detail(row) + ' · ' + row['steam_id'] for row in self.account_rows if gid and row.get('group_id') == gid]
-        self.group_members.configure(state='normal')
-        self.group_members.delete('1.0', 'end')
-        self.group_members.insert('1.0', '\n'.join(members))
-        self.group_members.configure(state='disabled')
+        if self.group_account.get() not in self.group_accounts:
+            self.group_account.set(next(iter(self.group_accounts), ''))
+        self.refresh_group_cards()
 
     def group_action(self, action):
         if self.busy or self.accounts is None:
@@ -2113,6 +2220,7 @@ class App(ctk.CTk):
         threading.Thread(target=worker, daemon=False).start()
 
     def trim_avatar_queue(self, keep):
+        keep = keep | set(self.group_avatar_labels) if self.tabs.get() == 'Groups' else keep
         pending = []
         while True:
             try:
@@ -2444,6 +2552,9 @@ class App(ctk.CTk):
                         self.avatar_images[identifier] = ctk.CTkImage(light_image=payload, dark_image=payload, size=(42, 42))
                         if identifier == self.toast_sid and self.toast is not None and self.toast_text:
                             self.toast_avatar.configure(image=self.avatar_images[identifier])
+                        for group_label in self.group_avatar_labels.get(identifier, ()):
+                            if group_label.winfo_exists():
+                                group_label.configure(image=self.avatar_images[identifier], text='', corner_radius=0, fg_color='transparent')
                         label = self.avatar_labels.get(identifier)
                         if label is not None and label.winfo_exists():
                             label.configure(image=self.avatar_images[identifier], text='', corner_radius=0, fg_color='transparent')

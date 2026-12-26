@@ -12,6 +12,7 @@ class DisplayScaleTests(unittest.TestCase):
         for sid in ('away', 'visible', 'toast'):
             jobs.put(sid)
         state = SimpleNamespace(avatar_queue=jobs, toast_sid='toast',
+                                tabs=SimpleNamespace(get=lambda: 'Аккаунты'), group_avatar_labels={},
                                 avatar_attempts=dict.fromkeys(('away', 'visible', 'toast', 'inflight'), 1),
                                 avatar_pending={'away', 'visible', 'toast', 'inflight'})
         App.trim_avatar_queue(state, {'visible'})
@@ -229,3 +230,4 @@ def measure_pin():
 
 if __name__ == '__main__':
     measure_pin()
+
