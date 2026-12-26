@@ -104,6 +104,69 @@ def check(out=None):
             root.tabs.set('Аккаунты');pump(180)
             assert all(view.visible[sid] is slot for sid,slot in before.items())
             assert root.avatar_images[first] is first_picture
+            # Header follows the observed active SteamID, including late picture delivery.
+            with patch('app.active_session',return_value=(5,int(first)&0xffffffff)):
+                root.refresh_accounts();pump(60)
+                assert root.current_account.cget('text') == 'Profile 0000'
+                assert root.current_avatar.cget('image') is root.session_picture
+                assert root.session_picture.cget('light_image') is first_picture.cget('light_image')
+            with patch('app.active_session',return_value=(5,int(rows[1]['steam_id'])&0xffffffff)):
+                root.refresh_accounts();pump(50)
+                assert root.current_account.cget('text') == 'Profile 0001'
+            with patch('app.active_session',return_value=(0,0)):
+                root.refresh_accounts();pump(50)
+                assert root.current_avatar.cget('image') is None
+                assert root.current_account.cget('text') == 'Steam не запущен'
+            assert root.brand_icon.cget('image') is root.app_icon_image
+            # The overlay must never resize or rebase the account viewport.
+            baseline=(c.winfo_height(),c.canvasy(0),id(view.visible[first]))
+            root.frame_intervals.clear()
+            root.toggle_tokenbar()
+            opening=[]
+            for _ in range(18):
+                pump(16)
+                if root.token_bar.winfo_ismapped():opening.append(root.token_bar.winfo_y())
+                assert (c.winfo_height(),c.canvasy(0),id(view.visible[first])) == baseline
+            assert root.token_open and root.token_bar.winfo_viewable()
+            assert len(set(opening))>5
+            overlay_intervals=root.frame_intervals[:]
+            overlay_p95=sorted(overlay_intervals)[int(len(overlay_intervals)*.95)]*1000
+            print(f'Token overlay: {len(set(opening))} distinct positions, p95 frame interval={overlay_p95:.2f} ms',flush=True)
+            assert overlay_p95<45,overlay_p95
+            root.toggle_tokenbar();pump(320)
+            assert not root.token_bar.winfo_ismapped()
+            root.toggle_tokenbar();pump(45);root.toggle_tokenbar();pump(45);root.toggle_tokenbar();pump(350)
+            assert root.token_open and root.token_bar.winfo_viewable()
+            root.toggle_tokenbar();pump(350)
+            assert not root.token_bar.winfo_ismapped()
+            # Groups already have row models and photo objects before first map.
+            groups=root.group_lists
+            before_slots=[tuple(id(slot) for slot in g.slots) for g in groups]
+            assert groups[0].rows
+            changes=[]
+            for _ in range(5):
+                started=time.perf_counter()
+                root.tabs.set('Группы');root.update_idletasks()
+                changes.append((time.perf_counter()-started)*1000)
+                assert not groups[0].canvas.winfo_children()
+                assert tuple(id(slot) for slot in groups[0].slots)==before_slots[0]
+                root.tabs.set('Аккаунты');root.update_idletasks()
+            print(f'Groups tab map: median={median(changes):.2f} ms, max={max(changes):.2f} ms; token overlay leaves viewport unchanged',flush=True)
+            assert max(changes)<90,changes
+            root.tabs.set('Группы');pump(50)
+            picker=root.group_pick
+            picker.configure(values=['Group '+str(i) for i in range(30)])
+            picker.set('Group 0');picker.open();pump(70)
+            assert picker.popup and picker.popup.winfo_viewable()
+            assert picker.popup_canvas.cget('background') == root.CARD
+            picker.move(1);picker.move(1)
+            with patch.object(picker,'command') as command:
+                picker.choose(2)
+                command.assert_called_once_with('Group 2')
+            assert picker.get() == 'Group 2' and picker.popup is None
+            picker.open();pump(50);root.tabs.set('Аккаунты');pump(50)
+            assert picker.popup is None
+            root.refresh_groups_ui()
             root.toggle_pin(rows[4]['steam_id']);pump(350)
             assert not view.moves
             for scale in (1,1.25,1.5,2):
