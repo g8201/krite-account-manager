@@ -1,0 +1,755 @@
+diff --git a/app.py b/app.py
+--- a/app.py
++++ b/app.py
+@@ -21,2 +21,3 @@
+ import customtkinter as ctk
++from krite_ui import Navigation, glyph, aurora, initial_color
+ import zlib
+@@ -125,22 +126,26 @@
+ 
++    def local(self, sid):
++        """Read disk only, including stale copies while the network refreshes."""
++        if not re.fullmatch(r'7656119[0-9]{10}', sid):
++            raise ValueError('Invalid SteamID')
++        paths = []
++        if self.steam is not None:
++            paths.extend(self.steam / 'config' / 'avatarcache' / (sid + ext)
++                         for ext in ('.png', '.jpg', '.jpeg'))
++        cache = self.folder / (sid + '.png')
++        paths.append(cache)
++        for path in paths:
++            try:
++                info = path.stat()
++                if info.st_size <= 2 * 1024 * 1024:
++                    return decode_avatar(path.read_bytes()), path == cache and time.time()-info.st_mtime >= 86400
++            except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
++                continue
++        return None, True
++
+     def fetch(self, sid):
+-        if not re.fullmatch(r'7656119\d{10}', sid):
+-            raise ValueError('Invalid SteamID')
+-        if self.steam is not None:
+-            for suffix in ('.png', '.jpg', '.jpeg'):
+-                local = self.steam / 'config' / 'avatarcache' / (sid + suffix)
+-                if local.is_file() and local.stat().st_size <= 2 * 1024 * 1024:
+-                    try:
+-                        return decode_avatar(local.read_bytes())
+-                    except Exception:
+-                        pass
++        cached, stale = self.local(sid)
++        if not stale:
++            return cached
+         path = self.folder / (sid + '.png')
+-        cached = None
+-        if path.is_file() and path.stat().st_size <= 2 * 1024 * 1024:
+-            try:
+-                cached = decode_avatar(path.read_bytes())
+-                if time.time() - path.stat().st_mtime < 86400:
+-                    return cached
+-            except Exception:
+-                pass
+         try:
+@@ -1320,11 +1325,11 @@
+ class App(ctk.CTk):
+-    BG = '#100e1b'
+-    CARD = '#1b192b'
+-    ACTIVE_CARD = '#30244d'
+-    CARD_HOVER = '#362951'
+-    EDGE = '#332e48'
+-    ACCENT = '#9574ec'
+-    GLOW = '#bb9aff'
+-    TEXT = '#f6f5ff'
+-    MUTED = '#b1aec8'
++    BG = '#0c0f1c'
++    CARD = '#171c30'
++    ACTIVE_CARD = '#1b3341'
++    CARD_HOVER = '#242e49'
++    EDGE = '#2b3450'
++    ACCENT = '#9570f5'
++    GLOW = '#78d9ef'
++    TEXT = '#f5f6ff'
++    MUTED = '#a6afcb'
+ 
+@@ -1375,2 +1380,6 @@
+         self.avatar_images = {}
++        self.avatar_stale = set()
++        self.disk_pending = set()
++        self.disk_queue = queue.Queue()
++        self.avatar_first_paint = True
+         self.avatar_labels = {}
+@@ -1401,3 +1410,4 @@
+         self.avatars = Avatars(cache)
+-        for _ in range(2):
++        threading.Thread(target=self.disk_worker, daemon=True).start()
++        for _ in range(3):
+             threading.Thread(target=self.avatar_worker, daemon=True).start()
+@@ -1410,3 +1420,3 @@
+         self.rowconfigure(2, weight=1)
+-        header = ctk.CTkFrame(self, height=74, corner_radius=20, fg_color='#211c35', border_width=1, border_color='#393052')
++        header = ctk.CTkFrame(self, height=74, corner_radius=20, fg_color='#161a2d', border_width=1, border_color='#35395a')
+         self.header_panel = header
+@@ -1419,6 +1429,6 @@
+         self.brand_icon.grid(row=0, column=0, rowspan=2, padx=(16, 13), pady=16)
+-        ctk.CTkLabel(header, text='Krite Account Manager', height=26, anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 20, 'bold')).grid(row=0, column=1, sticky='sew', pady=(13, 0))
++        ctk.CTkLabel(header, text='Krite Account Manager', height=26, anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 20, 'bold')).grid(row=0, column=1, sticky='sw', pady=(13, 0))
+         self.current_account = ctk.CTkLabel(header, text='Steam не запущен', height=20, anchor='w', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 11))
+-        self.current_account.grid(row=1, column=1, sticky='new', pady=(0, 13))
+-        self.add_button = ctk.CTkButton(header, text='+  Добавить аккаунт', width=174, height=38, corner_radius=12, fg_color='#7350d4', hover_color=self.ACCENT, font=ctk.CTkFont(self.display_font, 12, 'bold'), command=self.toggle_tokenbar)
++        self.current_account.grid(row=1, column=1, sticky='nw', pady=(0, 13))
++        self.add_button = ctk.CTkButton(header, text='+  Добавить аккаунт', width=174, height=38, corner_radius=12, fg_color='#7852e5', hover_color=self.ACCENT, font=ctk.CTkFont(self.display_font, 12, 'bold'), command=self.toggle_tokenbar)
+         self.add_button.grid(row=0, column=3, rowspan=2, padx=(10, 16))
+@@ -1429,3 +1439,8 @@
+ 
+-        self.tabs = ctk.CTkTabview(self, fg_color=self.BG, segmented_button_selected_color='#76539c', segmented_button_selected_hover_color=self.ACCENT)
++        self.update_button.configure(image=glyph('down', '#a9d8ff'), border_spacing=9)
++        self.ribbon = ctk.CTkLabel(header, text='', height=70, width=1)
++        self.ribbon.place(x=328, rely=.5, anchor='w')
++        self.ribbon_width = None
++        self.update_button.bind('<Configure>', lambda _: self.schedule_resize(), add='+')
++        self.tabs = Navigation(self)
+         self.tabs.grid(row=1, column=0, rowspan=2, sticky='nsew', padx=19, pady=(0, 6))
+@@ -1437,4 +1452,7 @@
+         self.build_groups_tab(self.tabs.add('Группы'))
+-        self.group_filter = ctk.CTkOptionMenu(accounts_tab, values=['Все группы'], command=lambda _: self.render_accounts(), width=240, fg_color=self.CARD, button_color='#76539c')
+-        self.group_filter.grid(row=1, column=0, sticky='w', padx=11, pady=(0, 6))
++        self.group_filter = ctk.CTkOptionMenu(self.tabs.bar, values=['Все группы'], command=lambda _: self.render_accounts(), width=194, height=36, corner_radius=11, dynamic_resizing=False,
++            fg_color=self.CARD, button_color='#343056', button_hover_color='#514382',
++            dropdown_fg_color=self.CARD, dropdown_hover_color=self.CARD_HOVER, dropdown_text_color=self.TEXT)
++        self.update_filter_visibility()
++        self.tabs.on_change = self.update_filter_visibility
+         tools = ctk.CTkFrame(accounts_tab, height=54, corner_radius=0, fg_color=self.BG)
+@@ -1443,8 +1461,8 @@
+         tools.grid_propagate(False)
+-        tools.columnconfigure(2, weight=1)
++        tools.columnconfigure(3, weight=1)
+         ctk.CTkLabel(tools, text='Аккаунты', text_color=self.TEXT,
+                      font=ctk.CTkFont(self.display_font, 18, 'bold')).grid(row=0, column=0, sticky='w')
+-        self.search = ctk.CTkEntry(tools, placeholder_text='Поиск аккаунта', height=38, corner_radius=11, fg_color='#191725', border_color='#39344e', border_width=1)
+-        self.search.configure(width=192, placeholder_text_color=self.MUTED)
+-        self.search.grid(row=0, column=3, sticky='e', padx=(14, 10), pady=8)
++        self.search = ctk.CTkEntry(tools, placeholder_text='Поиск аккаунта', height=38, corner_radius=11, fg_color='#12172a', border_color='#303750', border_width=1)
++        self.search.configure(width=176, placeholder_text_color=self.MUTED)
++        self.search.grid(row=0, column=3, sticky='ew', padx=(14, 10), pady=8)
+         self.search.bind('<KeyRelease>', lambda event: self.render_accounts())
+@@ -1452,16 +1470,16 @@
+         self.account_count = ctk.CTkLabel(tools, text='Аккаунты', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 12))
+-        self.account_count.configure(width=62, height=24, corner_radius=12, fg_color='#28213e', text_color='#d2bbff')
++        self.account_count.configure(width=62, height=24, corner_radius=12, fg_color='#1a3349', text_color='#80dfec')
+         self.account_count.grid(row=0, column=1, padx=(10, 0))
+-        ctk.CTkButton(tools, text='Обновить', width=95, height=36, corner_radius=11, fg_color='#302b46', hover_color='#453b64', command=lambda: self.refresh_accounts(reload_avatars=True)).grid(row=0, column=4)
++        ctk.CTkButton(tools, text='Обновить', image=glyph('refresh'), width=110, height=36, corner_radius=11, fg_color='#222b45', hover_color='#344365', command=lambda: self.refresh_accounts(reload_avatars=True)).grid(row=0, column=4)
+ 
+         self.pin_filter = ctk.CTkButton(tools, text='Закреплённые', image=self.pin_icons[0],
+-                                        width=148, height=34, corner_radius=13, fg_color=self.CARD,
+-                                        hover_color='#463961', text_color='#d5cced',
++                                        width=150, height=36, corner_radius=11, fg_color=self.CARD,
++                                        hover_color='#363154', text_color='#e6dfff',
+                                         command=self.filter_pins)
+         self.pin_filter.grid(row=0, column=2, sticky='w', padx=(14, 0))
+-        self.ban_check = ctk.CTkButton(tools, text='Проверить баны', width=126, height=36,
+-                                       corner_radius=12, fg_color='#473368', hover_color='#60428b',
++        self.ban_check = ctk.CTkButton(tools, text='Проверить баны', image=glyph('shield', '#72e6ce'), width=154, text_color='#98f6db', height=36,
++                                       corner_radius=12, fg_color='#173d49', hover_color='#265569',
+                                        command=self.check_bans)
+         self.ban_check.grid(row=0, column=5, padx=(8, 0))
+-        self.account_list = AccountList(accounts_tab, fg_color='transparent', scrollbar_button_color='#403853', scrollbar_button_hover_color='#a57bc4')
++        self.account_list = AccountList(accounts_tab, fg_color='transparent', scrollbar_button_color='#34425d', scrollbar_button_hover_color='#a482fd')
+         self.account_list.grid(row=2, column=0, sticky='nsew', padx=(0, 0), pady=(0, 10))
+@@ -1471,3 +1489,3 @@
+         self.token_bar.columnconfigure(0, weight=1)
+-        self.token = ctk.CTkEntry(self.token_bar, placeholder_text='Вставьте токен аккаунта', show='', height=42, corner_radius=11, fg_color='#191725', border_color='#39344e', font=ctk.CTkFont('Consolas', 12))
++        self.token = ctk.CTkEntry(self.token_bar, placeholder_text='Вставьте токен аккаунта', show='', height=42, corner_radius=11, fg_color='#12172a', border_color='#303750', font=ctk.CTkFont('Consolas', 12))
+         self.token.grid(row=0, column=0, sticky='ew', padx=(14, 12), pady=8)
+@@ -1475,5 +1493,5 @@
+         self.token.bind('<Control-KeyPress>', lambda event: self.clipboard_event(event, self.token), add='+')
+-        self.enter = ctk.CTkButton(self.token_bar, text='Войти по токену', width=160, height=42, corner_radius=11, fg_color='#7350d4', hover_color=self.ACCENT, command=self.start)
++        self.enter = ctk.CTkButton(self.token_bar, text='Войти по токену', width=160, height=42, corner_radius=11, fg_color='#7852e5', hover_color=self.ACCENT, command=self.start)
+         self.paste_button = ctk.CTkButton(self.token_bar, text='Вставить', width=100, height=42,
+-                                         corner_radius=11, fg_color='#302b46', hover_color='#453b64',
++                                         corner_radius=11, fg_color='#222b45', hover_color='#344365',
+                                          command=lambda: self.paste_into(self.token))
+@@ -1481,6 +1499,6 @@
+         self.enter.grid(row=0, column=2, padx=(0, 12))
+-        ctk.CTkButton(self.token_bar, text='×', width=32, height=32, corner_radius=10, fg_color='#302b46', hover_color='#453b64', command=self.toggle_tokenbar).grid(row=0, column=3, padx=(0, 12))
++        ctk.CTkButton(self.token_bar, text='×', width=32, height=32, corner_radius=10, fg_color='#222b45', hover_color='#344365', command=self.toggle_tokenbar).grid(row=0, column=3, padx=(0, 12))
+         self.token_bar.grid_remove()
+ 
+-        self.status_panel = ctk.CTkFrame(self, corner_radius=17, fg_color='#211c36', border_width=1, border_color='#41365f')
++        self.status_panel = ctk.CTkFrame(self, corner_radius=17, fg_color='#121d31', border_width=1, border_color='#2c425c')
+         self.status_panel.grid(row=4, column=0, sticky='ew', padx=26, pady=(0, 18))
+@@ -1489,6 +1507,6 @@
+         self.status_led = tk.Canvas(self.status_panel, width=round(66*scale), height=round(7*scale),
+-                                    highlightthickness=0, bd=0, bg='#211c36')
++                                    highlightthickness=0, bd=0, bg='#121d31')
+         self.status_led.grid(row=0, column=0, padx=(round(18*scale), round(14*scale)))
+         self.status_led.create_image(0, 0, anchor='nw', tags='wave')
+-        self.prepare_wave(self.GLOW, '#211c36')
++        self.prepare_wave(self.GLOW, '#121d31')
+         self.status = ctk.CTkLabel(self.status_panel, text='Готов к работе', text_color=self.TEXT,
+@@ -1498,3 +1516,3 @@
+         self.version_chip = ctk.CTkLabel(self.status_panel, text='v' + VERSION, width=76, height=24,
+-                                       corner_radius=12, fg_color='#302846', text_color='#c7b6eb',
++                                       corner_radius=12, fg_color='#233953', text_color='#a6e9ef',
+                                        font=ctk.CTkFont(self.display_font, 12, 'bold'))
+@@ -1540,10 +1558,10 @@
+         panel.columnconfigure((0, 1), weight=1, uniform='fields')
+-        menu_style = dict(height=36, corner_radius=11, fg_color='#30244d', button_color='#51387a',
+-                          button_hover_color='#634595', text_color=self.TEXT, dropdown_fg_color=self.CARD,
++        menu_style = dict(height=36, corner_radius=11, fg_color='#1b3341', button_color='#463271',
++                          button_hover_color='#5e4c91', text_color=self.TEXT, dropdown_fg_color=self.CARD,
+                           dropdown_hover_color=self.CARD_HOVER, dropdown_text_color=self.TEXT,
+                           font=ctk.CTkFont(self.display_font, 12))
+-        self.group_pick = ctk.CTkOptionMenu(panel, values=['Выберите группу.'], command=self.select_group, **menu_style)
++        self.group_pick = ctk.CTkOptionMenu(panel, dynamic_resizing=False, values=['Выберите группу.'], command=self.select_group, **menu_style)
+         self.group_pick.grid(row=0, column=0, sticky='ew', padx=(14, 7), pady=12)
+         self.group_name = ctk.CTkEntry(panel, placeholder_text='Название группы', height=36, corner_radius=11,
+-                                      fg_color='#191725', border_color=self.EDGE, text_color=self.TEXT,
++                                      fg_color='#12172a', border_color=self.EDGE, text_color=self.TEXT,
+                                       font=ctk.CTkFont(self.display_font, 12))
+@@ -1556,4 +1574,5 @@
+         for column, (title, action) in enumerate([('Создать группу', 'create'), ('Переименовать', 'rename'), ('Удалить группу', 'delete')]):
+-            ctk.CTkButton(buttons, text=title, height=34, corner_radius=11, fg_color='#3a305a',
+-                          hover_color='#594580', border_width=1, border_color='#554577', text_color=self.TEXT,
++            ctk.CTkButton(buttons, text=title, height=34, corner_radius=11, fg_color=('#7852e5', '#222b45', '#3d2035')[column],
++                          hover_color=('#9570f5','#344365','#58283d')[column], border_width=1,
++                          border_color=('#9476e5','#37445c','#63324b')[column], text_color=('#ffffff','#e2e7fe','#ffabc1')[column],
+                           font=ctk.CTkFont(self.display_font, 12), command=lambda a=action: self.group_action(a)
+@@ -1570,3 +1589,3 @@
+             pane.rowconfigure(2, weight=1)
+-            heading = ctk.CTkLabel(pane, text=title, text_color=self.TEXT, anchor='w',
++            heading = ctk.CTkLabel(pane, text=title, text_color=self.GLOW if column else '#cabaff', anchor='w',
+                                    font=ctk.CTkFont(self.display_font, 15, 'bold'))
+@@ -1575,3 +1594,3 @@
+                 self.group_search = ctk.CTkEntry(pane, placeholder_text='Поиск аккаунта', height=32, corner_radius=10,
+-                                                fg_color='#191725', border_color=self.EDGE)
++                                                fg_color='#12172a', border_color=self.EDGE)
+                 self.group_search.grid(row=1, column=0, sticky='ew', padx=12, pady=(0, 8))
+@@ -1583,3 +1602,3 @@
+             listing = ctk.CTkScrollableFrame(pane, fg_color='transparent', corner_radius=0,
+-                                            scrollbar_button_color='#403853', scrollbar_button_hover_color=self.ACCENT)
++                                            scrollbar_button_color='#34425d', scrollbar_button_hover_color=self.ACCENT)
+             listing.grid(row=2, column=0, sticky='nsew', padx=6)
+@@ -1593,3 +1612,3 @@
+                 button = ctk.CTkButton(paging, text='‹' if direction == -1 else '›', width=30, height=26,
+-                                       corner_radius=9, fg_color='#30244d', hover_color=self.CARD_HOVER,
++                                       corner_radius=9, fg_color='#1b3341', hover_color=self.CARD_HOVER,
+                                        command=lambda c=column, d=direction: self.group_page(c, d))
+@@ -1603,4 +1622,4 @@
+             button = ctk.CTkButton(pane, text='Добавить в группу' if column == 0 else 'Убрать из группы',
+-                                   height=36, corner_radius=11, fg_color='#7350d4' if column == 0 else '#3a305a',
+-                                   hover_color=self.ACCENT if column == 0 else '#594580',
++                                   height=36, corner_radius=11, fg_color='#7852e5' if column == 0 else '#243e52',
++                                   hover_color=self.ACCENT if column == 0 else '#493977',
+                                    text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 12),
+@@ -1624,6 +1643,6 @@
+                 frame.configure(border_color=self.ACCENT if account == sid else self.EDGE,
+-                                fg_color=self.ACTIVE_CARD if account == sid else '#211d34')
++                                fg_color=self.ACTIVE_CARD if account == sid else '#12172a')
+ 
+     def refresh_group_cards(self):
+-        if self.accounts is None:
++        if self.accounts is None or not hasattr(self, 'group_accounts'):
+             return
+@@ -1644,3 +1663,3 @@
+             slices.append(data[page * 24:(page + 1) * 24])
+-        signature = tuple(tuple((r['steam_id'], r.get('name'), self.account_detail(r)) for r in data) for data in slices)
++        signature = (bool(query), tuple(tuple((r['steam_id'], r.get('name'), self.account_detail(r)) for r in data) for data in slices))
+         if signature != self.group_card_signature:
+@@ -1654,3 +1673,3 @@
+                 if not data:
+-                    ctk.CTkLabel(listing, text='Нет сохранённых аккаунтов' if column == 0 else 'В группе пока нет аккаунтов',
++                    ctk.CTkLabel(listing, text=('Ничего не найдено' if query else 'Нет сохранённых аккаунтов') if column == 0 else 'В группе пока нет аккаунтов',
+                                  text_color=self.MUTED, wraplength=230).grid(row=0, column=0, sticky='ew', padx=8, pady=20)
+@@ -1660,3 +1679,3 @@
+                     tile = ctk.CTkFrame(listing, height=76, corner_radius=14, border_width=1,
+-                                         border_color=self.EDGE, fg_color='#211d34')
++                                         border_color=self.EDGE, fg_color='#12172a')
+                     tile.grid(row=index, column=0, sticky='ew', padx=2, pady=(0, 6))
+@@ -1667,3 +1686,3 @@
+                                           width=42, height=42, corner_radius=0 if picture else 12,
+-                                          fg_color='transparent' if picture else '#604277', text_color=self.TEXT,
++                                          fg_color='transparent' if picture else initial_color(sid), text_color=self.TEXT,
+                                           font=ctk.CTkFont(self.display_font, 20, 'bold'))
+@@ -1684,3 +1703,5 @@
+             self.group_card_signature = signature
+-        self.choose_group_account(self.group_accounts.get(self.group_account.get()))
++        visible = {r['steam_id'] for data in slices for r in data}
++        selected = self.group_accounts.get(self.group_account.get())
++        self.choose_group_account(selected if selected in visible else None)
+         if self.tabs.get() == 'Группы':
+@@ -1702,3 +1723,4 @@
+         selected = self.group_pick.get()
+-        self.group_pick.configure(values=names or ['Выберите группу.'])
++        if self.group_pick.cget('values') != (names or ['Выберите группу.']):
++            self.group_pick.configure(values=names or ['Выберите группу.'])
+         if selected not in names:
+@@ -1707,3 +1729,4 @@
+         selected = self.group_filter.get()
+-        self.group_filter.configure(values=filters)
++        if self.group_filter.cget('values') != filters:
++            self.group_filter.configure(values=filters)
+         if selected not in filters:
+@@ -1712,4 +1735,5 @@
+         if self.group_account.get() not in self.group_accounts:
+-            self.group_account.set(next(iter(self.group_accounts), ''))
+-        self.refresh_group_cards()
++            self.group_account.set('')
++        if self.tabs.get() == 'Группы':
++            self.refresh_group_cards()
+ 
+@@ -1723,2 +1747,6 @@
+                 sid = self.group_accounts.get(self.group_account.get())
++                if not sid:
++                    raise ValueError('Выберите аккаунт')
++                if action == 'unassign' and not any(r['steam_id'] == sid and r.get('group_id') == gid and gid for r in self.account_rows):
++                    raise ValueError('Выберите аккаунт')
+                 if action == 'assign' and not gid:
+@@ -1749,8 +1777,8 @@
+         ctk.CTkRadioButton(modes, text='Без запуска Steam', variable=self.bulk_mode, value='save',
+-                           fg_color=self.ACCENT).pack(side='left', padx=(0, 24))
++                           fg_color=self.ACCENT, hover_color=self.GLOW, border_color='#566080').pack(side='left', padx=(0, 24))
+         ctk.CTkRadioButton(modes, text='С запуском Steam', variable=self.bulk_mode, value='launch',
+-                           fg_color=self.ACCENT).pack(side='left')
++                           fg_color=self.ACCENT, hover_color=self.GLOW, border_color='#566080').pack(side='left')
+         ctk.CTkLabel(modes, text='Один запуск для последнего сохранённого аккаунта',
+                      text_color=self.MUTED).pack(side='left', padx=18)
+-        self.bulk_tokens = ctk.CTkTextbox(tab, corner_radius=14, fg_color='#17131f', border_width=1,
++        self.bulk_tokens = ctk.CTkTextbox(tab, height=80, corner_radius=14, fg_color='#11172a', border_width=1,
+                                          border_color=self.EDGE, font=ctk.CTkFont('Consolas', 12))
+@@ -1758,6 +1786,6 @@
+         self.bulk_tokens.bind('<Control-KeyPress>', self.bulk_clipboard_event, add='+')
+-        self.bulk_save = ctk.CTkButton(tab, text='Сохранить пакет', height=38, fg_color='#76539c',
++        self.bulk_save = ctk.CTkButton(tab, text='Сохранить пакет', image=glyph('upload'), width=180, height=38, corner_radius=12, fg_color='#7852e5',
+                                       hover_color=self.ACCENT, command=self.start_bulk)
+         self.bulk_save.grid(row=3, column=0, sticky='w', padx=14, pady=6)
+-        self.bulk_result = ctk.CTkTextbox(tab, height=96, corner_radius=12, state='disabled')
++        self.bulk_result = ctk.CTkTextbox(tab, height=96, corner_radius=12, fg_color='#132438', text_color='#9de3dc', border_width=1, border_color='#254556', state='disabled')
+         self.bulk_result.grid(row=4, column=0, sticky='ew', padx=14, pady=(6, 12))
+@@ -1950,6 +1978,9 @@
+             self.after_idle(self.sync_viewport)
++            self.schedule_resize()
+ 
+     def on_resize(self, event):
+-        if event.widget != self:
+-            return
++        if event.widget == self:
++            self.schedule_resize()
++
++    def schedule_resize(self):
+         if self.resize_job is not None:
+@@ -1958,4 +1989,16 @@
+ 
++    def update_filter_visibility(self):
++        if self.tabs.get() == 'Аккаунты':
++            self.group_filter.pack(side='right')
++        else:
++            self.group_filter.pack_forget()
++
+     def finish_resize(self):
+         self.resize_job = None
++        scale = self.header_panel._get_widget_scaling()
++        space = self.update_button.winfo_x() - self.brand_icon.winfo_x() - round(320*scale)
++        width = max(1, round(space/scale))
++        if width != self.ribbon_width:
++            self.ribbon_width = width
++            self.ribbon.configure(image=ctk.CTkImage(aurora(), size=(width, 70)), width=width)
+         width = self.status.winfo_width() / self.status._get_widget_scaling()
+@@ -2004,3 +2047,3 @@
+             if self.current_account.cget('text') != caption:
+-                self.current_account.configure(text=caption)
++                self.current_account.configure(text=caption if len(caption) <= 30 else caption[:29] + '…')
+             if reload_avatars:
+@@ -2096,3 +2139,3 @@
+             if button.winfo_exists():
+-                button.configure(fg_color='#51387a' if pinned else 'transparent')
++                button.configure(fg_color='#463271' if pinned else 'transparent')
+         self.pin_motion = None
+@@ -2108,3 +2151,3 @@
+         else:
+-            base = '#51387a' if pinned else self.CARD
++            base = '#463271' if pinned else self.CARD
+             button.configure(fg_color=self.blend(base, '#9360ce', (1 - t)**2))
+@@ -2170,2 +2213,3 @@
+         self.trim_avatar_queue(keep)
++        self.preload_pictures(self.shown_rows, first, capacity)
+         for sid, fx in old.items():
+@@ -2223,3 +2267,3 @@
+                            sticky='n' if state else '', padx=6, pady=(2, 0) if state else 0)
+-            state_label.configure(text=state, fg_color='#193b37' if current else '#432539' if state else 'transparent',
++            state_label.configure(text=state, fg_color='#143e3a' if current else '#492534' if state else 'transparent',
+                                   text_color='#b7e9c9' if current else '#e9a1b5')
+@@ -2227,3 +2271,3 @@
+         if fx['pinned'] != pinned:
+-            fx['pin'].configure(image=self.pin_icons[pinned], fg_color='#51387a' if pinned else 'transparent')
++            fx['pin'].configure(image=self.pin_icons[pinned], fg_color='#463271' if pinned else 'transparent')
+             fx['pinned'] = pinned
+@@ -2238,3 +2282,3 @@
+             avatar.configure(image=picture, text='' if picture else name[:1].upper(),
+-                             corner_radius=0 if picture else 12, fg_color='transparent' if picture else '#604277')
++                             corner_radius=0 if picture else 12, fg_color='transparent' if picture else initial_color(sid))
+             if picture is None:
+@@ -2255,3 +2299,3 @@
+         name = ' '.join(str(account.get('name') or account.get('login') or sid).split())
+-        avatar = ctk.CTkLabel(tile, text='' if picture else name[:1].upper(), image=picture, width=42, height=42, corner_radius=0 if picture else 12, fg_color='transparent' if picture else '#604277', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 21, 'bold'))
++        avatar = ctk.CTkLabel(tile, text='' if picture else name[:1].upper(), image=picture, width=42, height=42, corner_radius=0 if picture else 12, fg_color='transparent' if picture else initial_color(sid), text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 21, 'bold'))
+         avatar.grid_propagate(False)
+@@ -2265,3 +2309,3 @@
+         label = '●  Сейчас' if current else 'Вход не завершён' if invalid else ''
+-        state_label = ctk.CTkLabel(tile, text=label, width=148, height=28, corner_radius=14, fg_color='#193b37' if current else '#432539' if label else 'transparent', text_color='#b7e9c9' if current else '#e9a1b5', font=ctk.CTkFont(self.display_font, 11))
++        state_label = ctk.CTkLabel(tile, text=label, width=148, height=28, corner_radius=14, fg_color='#143e3a' if current else '#492534' if label else 'transparent', text_color='#b7e9c9' if current else '#e9a1b5', font=ctk.CTkFont(self.display_font, 11))
+         state_label.grid(row=0, column=2, sticky='s', padx=6)
+@@ -2272,7 +2316,7 @@
+                     sticky='n' if label else '', padx=6, pady=(2, 0) if label else 0)
+-        ctk.CTkButton(tile, text='Войти', width=96, height=34, corner_radius=14, text_color='#e3d9ff', fg_color='#3a305a', hover_color='#594580', border_width=1, border_color='#554577', command=lambda: self.account_action(effect['sid'])).grid(row=0, column=3, rowspan=2, padx=(8, 8))
++        ctk.CTkButton(tile, text='Войти', image=glyph('enter', '#cdbdff'), width=96, height=34, corner_radius=14, text_color='#e3d9ff', fg_color='#322958', hover_color='#493977', border_width=1, border_color='#514382', command=lambda: self.account_action(effect['sid'])).grid(row=0, column=3, rowspan=2, padx=(8, 8))
+         pinned = bool(account.get('pinned'))
+         ctk.CTkButton(tile, text='', image=self.pin_icons[pinned], width=34, height=34,
+-                      corner_radius=11, fg_color='#51387a' if pinned else 'transparent',
+-                      hover_color='#634595', command=lambda: self.toggle_pin(effect['sid'])
++                      corner_radius=11, fg_color='#463271' if pinned else 'transparent',
++                      hover_color='#5e4c91', command=lambda: self.toggle_pin(effect['sid'])
+                       ).grid(row=0, column=4, rowspan=2, padx=(0, 5))
+@@ -2380,4 +2424,62 @@
+ 
++    def remember_picture(self, sid, image):
++        # Retain two physical pixels per logical pixel. CTk adds scaled Tk
++        # images only when a picture is actually displayed.
++        if sid not in self.avatar_images and len(self.avatar_images) >= 1024:
++            discard = next((key for key in self.avatar_images if key not in self.tiles
++                            and key not in self.group_avatar_labels and key != self.toast_sid), None)
++            if discard is not None:
++                self.avatar_images.pop(discard)
++                self.avatar_attempts.pop(discard, None)
++                self.avatar_stale.discard(discard)
++        if image.width > 84:
++            image = image.resize((84, 84), Image.Resampling.LANCZOS)
++        self.avatar_images[sid] = ctk.CTkImage(image, image, size=(42, 42))
++
++    def disk_worker(self):
++        while not self.cancel.is_set():
++            try:
++                sid = self.disk_queue.get(timeout=.5)
++            except queue.Empty:
++                continue
++            try:
++                image, stale = self.avatars.local(sid)
++                if image is not None:
++                    image = image.resize((84, 84), Image.Resampling.LANCZOS)
++            except Exception:
++                image, stale = None, True
++            self.messages.put(('disk', sid, (image, stale)))
++            self.disk_queue.task_done()
++
++    def preload_pictures(self, rows, first, capacity):
++        # Only consult disk for nearby rows. No speculative network requests.
++        if self.avatar_first_paint and rows and capacity:
++            self.avatar_first_paint = False
++            until = time.monotonic() + .045
++            for row in rows[first:first+min(capacity, 10)]:
++                if time.monotonic() > until:
++                    break
++                sid = row['steam_id']
++                if sid not in self.avatar_images:
++                    try:
++                        image, stale = self.avatars.local(sid)
++                    except Exception:
++                        continue
++                    if image is not None:
++                        self.remember_picture(sid, image)
++                        if stale:
++                            self.avatar_stale.add(sid)
++        for row in rows[first+capacity:first+capacity+16] + rows[max(0,first-8):first]:
++            sid = row['steam_id']
++            if (sid not in self.avatar_images and sid not in self.disk_pending
++                    and sid not in self.avatar_pending and len(self.disk_pending) < 48
++                    and time.monotonic() - self.avatar_attempts.get(sid, -1000) >= 30):
++                self.disk_pending.add(sid)
++                self.disk_queue.put(sid)
++
+     def request_avatar(self, sid, force=False):
+-        if sid in self.avatar_pending or (not force and (sid in self.avatar_images or time.monotonic() - self.avatar_attempts.get(sid, -1000) < 30)):
++        if sid in self.avatar_pending:
++            return
++        if not force and ((sid in self.avatar_images and sid not in self.avatar_stale)
++                          or time.monotonic() - self.avatar_attempts.get(sid, -1000) < 30):
+             return
+@@ -2385,3 +2487,7 @@
+         self.avatar_attempts[sid] = time.monotonic()
+-        self.avatar_queue.put(sid)
++        if sid in self.avatar_images:
++            self.avatar_queue.put(sid)
++        elif sid not in self.disk_pending:
++            self.disk_pending.add(sid)
++            self.disk_queue.put(sid)
+ 
+@@ -2446,3 +2552,3 @@
+             pulse = (math.sin(self.phase + effect['index'] * .9) + 1) * .5
+-            base_border = self.ACCENT if effect['active'] else self.EDGE
++            base_border = self.ACCENT if effect['active'] else '#65509c' if effect['pinned'] else self.EDGE
+             pulse_color = self.GLOW
+@@ -2506,3 +2612,3 @@
+         self.toast_sid = account_sid if nickname else None
+-        colors = {'neutral': '#ccb4e6', 'progress': '#d4afff', 'success': '#9ce9bd', 'error': '#ff9bb2', 'invalid': '#ff9bb2', 'pending': '#dfc291'}
++        colors = {'neutral': '#b6e5f3', 'progress': '#d4afff', 'success': '#9ce9bd', 'error': '#ff9bb2', 'invalid': '#ff9bb2', 'pending': '#dfc291'}
+         color = colors[kind]
+@@ -2574,3 +2680,3 @@
+             self.toast_detail.grid(row=1, column=1, sticky='nw')
+-            self.toast_meta = ctk.CTkLabel(body, text='', height=21, corner_radius=10, fg_color='#302b46', text_color=self.GLOW,
++            self.toast_meta = ctk.CTkLabel(body, text='', height=21, corner_radius=10, fg_color='#222b45', text_color=self.GLOW,
+                                            font=ctk.CTkFont(self.display_font, 10), width=45)
+@@ -2699,12 +2805,25 @@
+                     continue
+-                if stage == 'avatar':
+-                    self.avatar_pending.discard(identifier)
++                if stage in ('avatar', 'disk'):
++                    if stage == 'disk':
++                        self.disk_pending.discard(identifier)
++                        payload, stale = payload
++                        wanted = (identifier in self.tiles or identifier == self.toast_sid or
++                                  (self.tabs.get() == 'Группы' and identifier in self.group_avatar_labels))
++                        if stale:
++                            if payload is not None:
++                                self.avatar_stale.add(identifier)
++                            if wanted and identifier in self.avatar_pending:
++                                self.avatar_queue.put(identifier)
++                            else:
++                                self.avatar_pending.discard(identifier)
++                                self.avatar_attempts.pop(identifier, None)
++                        else:
++                            self.avatar_pending.discard(identifier)
++                            self.avatar_stale.discard(identifier)
++                    else:
++                        self.avatar_pending.discard(identifier)
++                        if payload is not None:
++                            self.avatar_stale.discard(identifier)
+                     if payload is not None:
+-                        if len(self.avatar_images) >= 128:
+-                            discard = next((key for key in self.avatar_images
+-                                            if key not in self.tiles and key != self.toast_sid), None)
+-                            if discard is not None:
+-                                self.avatar_images.pop(discard)
+-                                self.avatar_attempts.pop(discard, None)
+-                        self.avatar_images[identifier] = ctk.CTkImage(light_image=payload, dark_image=payload, size=(42, 42))
++                        self.remember_picture(identifier, payload)
+                         if identifier == self.toast_sid and self.toast is not None and self.toast_text:
+diff --git a/krite_ui.py b/krite_ui.py
+new file mode 100644
+--- /dev/null
++++ b/krite_ui.py
+@@ -0,0 +1,124 @@
++"""Krite's display primitives. All measurements are in logical pixels."""
++from functools import lru_cache
++from math import sin, pi
++from random import Random
++import customtkinter as ctk
++from PIL import Image, ImageDraw, ImageFilter
++
++
++def initial_color(sid):
++    palette = ('#654997', '#276677', '#8a405c', '#38578a', '#87502f', '#316856')
++    return palette[sum(map(ord, sid)) % len(palette)]
++
++
++@lru_cache(maxsize=32)
++def glyph(kind, ink='#e5eaff'):
++    img = Image.new('RGBA', (96, 96))
++    draw = ImageDraw.Draw(img)
++    def line(*points):
++        draw.line([(x*4, y*4) for x, y in points], ink, 7, joint='curve')
++    def circle(x, y, r):
++        draw.ellipse(((x-r)*4, (y-r)*4, (x+r)*4, (y+r)*4), outline=ink, width=7)
++    if kind == 'person':
++        circle(12, 7, 4)
++        draw.arc((12, 53, 84, 108), 180, 360, ink, 7)
++    elif kind == 'folder':
++        line((2, 19), (2, 5), (9, 5), (12, 8), (22, 8), (22, 19), (2, 19))
++    elif kind == 'upload':
++        line((3, 15), (3, 20), (21, 20), (21, 15))
++        line((12, 16), (12, 3))
++        line((6, 9), (12, 3), (18, 9))
++    elif kind == 'refresh':
++        draw.arc((12, 12, 84, 84), 42, 327, ink, 7)
++        line((21, 2), (21, 8), (15, 8))
++    elif kind == 'shield':
++        line((12, 2), (21, 6), (19, 15), (12, 22), (5, 15), (3, 6), (12, 2))
++        line((8, 11), (11, 14), (16, 9))
++    elif kind == 'enter':
++        line((2, 12), (15, 12))
++        line((10, 7), (15, 12), (10, 17))
++        line((13, 3), (21, 3), (21, 21), (13, 21))
++    elif kind == 'down':
++        line((12, 2), (12, 15))
++        line((6, 10), (12, 16), (18, 10))
++        line((4, 21), (20, 21))
++    return ctk.CTkImage(img, img, size=(17, 17))
++
++
++@lru_cache(maxsize=1)
++def aurora():
++    # A static, supersampled ribbon with transparent-looking edges on the header.
++    w, h = 1024, 212
++    img = Image.new('RGB', (w, h), '#161a2d')
++    glow = Image.new('RGB', (w, h))
++    pen = ImageDraw.Draw(glow)
++    for x, y, color in ((315, 172, '#552598'), (492, 68, '#6e3eb0'), (663, 122, '#185395')):
++        pen.ellipse((x-130, y-57, x+130, y+57), fill=color)
++    from PIL import ImageChops
++    img = ImageChops.add(img, glow.filter(ImageFilter.GaussianBlur(56)))
++    d = ImageDraw.Draw(img, 'RGBA')
++    rand = Random(124)
++    for i in range(95):
++        x, y = rand.randrange(145, 880), rand.randrange(h)
++        r = rand.choice([1, 1, 2])
++        d.ellipse((x-r,y-r,x+r,y+r), fill=(224,234,255,rand.randrange(45,170)))
++    for j in range(36):
++        t = j / 35
++        pts = []
++        for x in range(0, w, 3):
++            u = x / w
++            y = 106 + 66*sin(2*pi*u*1.45-1.7+t*1.6) + 34*sin(u*12+t*2) + 94*(t-.5)
++            pts.append((x, round(y)))
++        d.line(pts, fill=(round(240-150*t),round(142+99*t),255,round(150-85*sin(t*pi))), width=2)
++    fade = Image.new('L', (w, 1))
++    fade.putdata([round(255*min(1,x/280,(w-1-x)/280)**2) for x in range(w)])
++    fade_y = Image.new('L', (1, h))
++    fade_y.putdata([round(255*min(1, y/35, (h-1-y)/35)) for y in range(h)])
++    mask = ImageChops.multiply(fade.resize((w, h)), fade_y.resize((w, h)))
++    img = Image.composite(img, Image.new('RGB', (w,h), '#161a2d'), mask)
++    return img
++
++
++class Navigation(ctk.CTkFrame):
++    def __init__(self, owner):
++        super().__init__(owner, fg_color=owner.BG, corner_radius=0)
++        self.owner = owner
++        self.pages, self.buttons = {}, {}
++        self.active = None
++        self.columnconfigure(0, weight=1)
++        self.rowconfigure(1, weight=1)
++        self.bar = ctk.CTkFrame(self, fg_color=owner.BG, corner_radius=0)
++        self.bar.grid(row=0, column=0, sticky='ew', padx=8, pady=(1, 8))
++
++    def add(self, name):
++        key = ('person','upload','folder')[len(self.pages)]
++        page = ctk.CTkFrame(self, fg_color=self.owner.BG, corner_radius=0)
++        self.pages[name] = page
++        button = ctk.CTkButton(self.bar, text=name, height=38, width=124, corner_radius=12,
++                               image=glyph(key), compound='left', border_spacing=10,
++                               font=ctk.CTkFont(self.owner.display_font, 13, 'bold'),
++                               fg_color='transparent', text_color=self.owner.MUTED,
++                               hover_color=self.owner.CARD_HOVER, command=lambda: self.set(name))
++        button.pack(side='left', padx=(0, 6))
++        self.buttons[name] = button
++        if self.active is None:
++            self.set(name)
++        return page
++
++    def set(self, name):
++        if self.active == name:
++            return
++        if self.active is not None:
++            self.pages[self.active].grid_remove()
++            self.buttons[self.active].configure(fg_color='transparent', text_color=self.owner.MUTED)
++        self.active = name
++        self.buttons[name].configure(fg_color='#413273', text_color='#f6f3ff')
++        self.pages[name].grid(row=1, column=0, sticky='nsew')
++        if hasattr(self, 'on_change'):
++            self.on_change()
++
++    def get(self):
++        return self.active
++
++    def tab(self, name):
++        return self.pages[name]
+diff --git a/gui_avatar_cache.py b/gui_avatar_cache.py
+new file mode 100644
+--- /dev/null
++++ b/gui_avatar_cache.py
+@@ -0,0 +1,86 @@
++"""Offline regression check. Run on a graphical desktop with the project test fixtures."""
++import os
++import time
++from pathlib import Path
++from contextlib import ExitStack
++from threading import Event
++from unittest.mock import patch
++
++import app
++from test_accounts import A, B, fixture
++from test_avatars import picture
++
++
++def check():
++    release, waiting = Event(), Event()
++    errors = []
++
++    def offline(sid):
++        waiting.set()
++        release.wait(15)
++        raise OSError('offline')
++
++    with ExitStack() as stack:
++        store, _, launch = stack.enter_context(fixture())
++        stack.enter_context(patch('app.Accounts', return_value=store))
++        stack.enter_context(patch('app.steam_root', return_value=store.root))
++        stack.enter_context(patch('app.App.check_updates'))
++        stack.enter_context(patch('app.DiscordPresence.run'))
++        stack.enter_context(patch('app.public_download', side_effect=AssertionError('unexpected network')))
++        network = stack.enter_context(patch('app.Avatars.fetch', side_effect=offline))
++        cache = Path(os.environ['LOCALAPPDATA']) / 'krite-token-login' / 'avatars'
++        cache.mkdir(parents=True, exist_ok=True)
++        rows = [dict(steam_id=str(int(A)+n), name=f'User {n}', login=f'user{n}', group_id='')
++                for n in range(185)]
++        stack.enter_context(patch.object(store, 'sync', return_value=rows))
++        for row in rows:
++            (cache / (row['steam_id'] + '.png')).write_bytes(picture())
++        os.utime(cache / (A + '.png'), (1, 1))
++        root = app.App()
++        root.report_callback_exception = lambda *args: errors.append(args)
++
++        def pump(ready):
++            end = time.monotonic() + 5
++            while time.monotonic() < end:
++                root.update()
++                assert not errors, errors
++                if ready():
++                    return
++                time.sleep(.005)
++            raise AssertionError('Timed out waiting for the UI')
++
++        try:
++            pump(lambda: waiting.is_set() and A in root.avatar_images and B in root.avatar_images
++                 and root.ribbon_width and root.group_filter.winfo_viewable())
++            initial = root.avatar_images[A]
++            assert root.avatar_labels[A].cget('image') is initial
++            assert root.avatar_labels[B].cget('image') is root.avatar_images[B]
++            assert not root.group_avatar_labels
++            root.tabs.set('Группы')
++            pump(lambda: A in root.group_avatar_labels)
++            assert root.group_avatar_labels[A][0].cget('image') is initial
++            root.tabs.set('Аккаунты')
++            canvas = root.account_list._parent_canvas
++            for step in range(1, 26):
++                canvas.yview_moveto(step / 25)
++                root.update()
++                pump(lambda: not root.disk_pending and set(root.tiles) <= root.avatar_images.keys())
++            assert len(root.avatar_images) > 128, len(root.avatar_images)
++            assert A not in root.tiles
++            canvas.yview_moveto(0)
++            pump(lambda: A in root.tiles)
++            assert root.avatar_labels[A].cget('image') is initial
++            release.set()
++            pump(lambda: not root.avatar_pending)
++            assert root.avatar_labels[A].cget('image') is initial
++            network.assert_called_once_with(A)
++            launch.assert_not_called()
++            print('PASS: warm and stale images, offline refresh, tab switch, scroll and return,',
++                  len(root.avatar_images), 'cached avatars')
++        finally:
++            release.set()
++            root.close()
++
++
++if __name__ == '__main__':
++    check()
