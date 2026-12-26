@@ -84,7 +84,9 @@ def measure_pin():
             import time
             start_time = time.perf_counter()
             root = app.App()
-            root.update_idletasks()
+            # CTk on Windows first deiconifies in update/mainloop, not update_idletasks.
+            root.update()
+            assert root.account_list._parent_canvas.winfo_viewable()
             print('1000 rows, first layout %.0f ms, %d cards' %
                   ((time.perf_counter()-start_time)*1000, len(root.tiles)), flush=True)
             assert 0 < len(root.tiles) < 24
