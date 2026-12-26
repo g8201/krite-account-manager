@@ -47,11 +47,11 @@ def check():
             run()
             root.tabs.set('Группы')
             run()
-            assert len(root.group_avatar_labels[A]) == 2
-            assert all(label.cget('image') is root.avatar_images[A] for label in root.group_avatar_labels[A])
+            copies=[slot for listing in root.group_lists for slot in listing.slots if slot['sid']==A]
+            assert len(copies)==2
+            assert all(slot['photo'] is root.avatar_images[A].create_scaled_photo_image(1,'dark') for slot in copies)
             root.choose_group_account(B)
-            assert all(frame.cget('border_color') == root.ACCENT for frame in root.group_card_frames[B])
-            assert all(frame.cget('border_color') == root.EDGE for frame in root.group_card_frames[A])
+            assert all(listing.selected==B for listing in root.group_lists)
             def bounds(parent):
                 if isinstance(parent, ctk.CTkScrollableFrame):
                     return
@@ -69,7 +69,7 @@ def check():
                     root.geometry(f'{width}x{height}+0+0')
                     run()
                     bounds(root.tabs.tab('Группы'))
-                assert all(abs(label.winfo_width() - 42*scale) <= 2 for labels in root.group_avatar_labels.values() for label in labels)
+                assert all(slot['photo'].width()==round(42*scale) for listing in root.group_lists for slot in listing.slots if slot['photo'] and slot['sid'])
                 print(f'Groups layout and avatars passed at {scale*100:g}%')
             ctk.set_widget_scaling(1)
             ctk.set_window_scaling(1)
