@@ -42,6 +42,7 @@ class AccountCanvas(ctk.CTkFrame):
         self.content_height=1; self.hover=None; self.down=None; self.focused=None
         self.paint_ms=[]; self.scroll_frames=[]; self.moves={}; self.move_started=0
         self.dirty=True; self.last_range=None
+        self.last_scale=self.scale()
         self.empty=self.canvas.create_text(0,0,text='',fill=app.MUTED,anchor='n')
 
     def scale(self):
@@ -51,7 +52,7 @@ class AccountCanvas(ctk.CTkFrame):
         rows=list(rows)
         signature=tuple((r['steam_id'],r.get('name'),r.get('login'),r.get('pinned'),r.get('group_id'),r.get('source'),r.get('result')) for r in rows)
         active=self.app.account_signature[1] if self.app.account_signature else 0
-        signature=(signature,active)
+        signature=(signature,active,tuple(sorted(self.app.group_names.items())))
         if signature==self.signature:
             return
         previous={s['sid']:s['y'] for s in self.slots if s['sid'] is not None}
@@ -66,6 +67,15 @@ class AccountCanvas(ctk.CTkFrame):
         self.paint()
 
     def resize(self,event=None):
+        scale=self.scale()
+        if scale!=self.last_scale:
+            logical_top=self.canvas.canvasy(0)/self.last_scale
+            self.last_scale=scale
+            self.content_height=max(1,round(len(self.rows)*80*scale))
+            self.target=None
+            self.moves={}
+            self.canvas.configure(scrollregion=(0,0,1,self.content_height))
+            self.canvas.yview_moveto(logical_top/max(1,len(self.rows)*80))
         self.layout=None; self.dirty=True; self.paint()
 
     def scrolled(self,first,last):
