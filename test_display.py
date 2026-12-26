@@ -4,6 +4,22 @@ from app import display_scale
 
 
 class DisplayScaleTests(unittest.TestCase):
+    def test_scroll_drops_only_obsolete_avatar_jobs(self):
+        import queue
+        from types import SimpleNamespace
+        from app import App
+        jobs = queue.Queue()
+        for sid in ('away', 'visible', 'toast'):
+            jobs.put(sid)
+        state = SimpleNamespace(avatar_queue=jobs, toast_sid='toast',
+                                avatar_attempts=dict.fromkeys(('away', 'visible', 'toast', 'inflight'), 1),
+                                avatar_pending={'away', 'visible', 'toast', 'inflight'})
+        App.trim_avatar_queue(state, {'visible'})
+        self.assertEqual(state.avatar_pending, {'visible', 'toast', 'inflight'})
+        self.assertNotIn('away', state.avatar_attempts)
+        self.assertEqual([jobs.get_nowait(), jobs.get_nowait()], ['visible', 'toast'])
+        self.assertTrue(jobs.empty())
+
     def test_windows_dpi_and_available_space(self):
         self.assertEqual(display_scale(96, 1920, 1080), 1)
         self.assertEqual(display_scale(144, 2560, 1440), 1.5)
@@ -43,9 +59,9 @@ def check_scroll(root):
     bar.event_generate('<ButtonRelease-1>', x=5, y=bar.winfo_height())
     run(100)
     assert canvas.yview()[1] > .999 and view.drag_offset is None
-    for _ in range(60):
+    for _ in range(max(60, int(view.content_height / (68 * root.status._get_widget_scaling())) + 2)):
         bar.event_generate('<MouseWheel>', delta=120)
-    run(450)
+    run(700)
     assert canvas.yview()[0] == 0 and view.target is None
     print('Wheel, thumb offset, rapid drag and edge clamping passed', flush=True)
 
@@ -60,12 +76,19 @@ def measure_pin():
          patch.object(app, 'active_session', return_value=(0, 0)), patch.object(app, 'steam_root', return_value=Path(tmp)):
         store = app.Accounts(tmp, Path(tmp) / 'state.json')
         rows = {}
-        for i in range(32):
+        for i in range(1000):
             sid = str(76561198000000000 + i)
-            rows[sid] = dict(steam_id=sid, name=f'Demo {i}', login=f'user_{i}')
+            rows[sid] = dict(steam_id=sid, name=f'Demo {i:04d}', login=f'user_{i}')
         store.save(dict(accounts=rows, removed=[]))
         with patch.object(app, 'Accounts', return_value=store), patch.object(app.ban_status, 'scan', return_value=[(key, {'vac':False}) for key in rows]):
+            import time
+            start_time = time.perf_counter()
             root = app.App()
+            root.update_idletasks()
+            print('1000 rows, first layout %.0f ms, %d cards' %
+                  ((time.perf_counter()-start_time)*1000, len(root.tiles)), flush=True)
+            assert 0 < len(root.tiles) < 24
+            assert root.request_avatar.call_count < 24
             assert not root.ban_results
             root.ban_check.invoke()
             root.after(550, root.quit)
@@ -98,12 +121,73 @@ def measure_pin():
             root.update()
             print('Paste button: replacement, repeated clicks, empty clipboard and no sign-in passed', flush=True)
             check_scroll(root)
-            old = dict(root.tiles)
             canvas = root.account_list._parent_canvas
+            def check_visible():
+                start = canvas.canvasy(0)
+                step = root.ROW_STEP * root.status._get_widget_scaling()
+                selected = root.shown_rows[int(start // step):int((start+canvas.winfo_height()-1)//step)+1]
+                for row in selected:
+                    key = row['steam_id']
+                    tile = root.tiles[key]
+                    assert tile.winfo_ismapped() and root.account_labels[key][0].cget('text') == row['name']
+                    actual = tile.winfo_rooty() - canvas.winfo_rooty()
+                    expected = (root.shown_rows.index(row) * root.ROW_STEP + 4) * root.status._get_widget_scaling() - start
+                    assert abs(actual-expected) < 2, (actual,expected,key)
+                assert len(root.tiles) < 24
+                return selected
+            first_id = next(iter(root.tiles))
+            avatar = app.ctk.CTkImage(light_image=app.Image.new('RGB', (42,42), '#289fc8'), size=(42,42))
+            root.avatar_images[first_id] = avatar
+            root.avatar_labels[first_id].configure(image=avatar, text='')
+            pool = set(root.tiles.values())
+            for offset in (.5, .99, 1, .075, .031, .035, .3, 0):
+                canvas.yview_moveto(offset)
+                root.update()
+                visible = check_visible()
+                assert set(root.tiles.values()) == pool
+                for key, label in root.avatar_labels.items():
+                    assert label.cget('image') is root.avatar_images.get(key)
+                    if key != first_id:
+                        assert not label._label.cget('image')
+                key = visible[1]['steam_id']
+                with patch.object(root, 'account_action') as action:
+                    root.tiles[key].grid_slaves(row=0, column=3)[0].invoke()
+                    action.assert_called_once_with(key)
+            assert root.avatar_labels[first_id].cget('image') is avatar
             canvas.yview_moveto(.5)
             root.update()
             anchor = canvas.yview()[0]
+            before = dict(root.tiles)
+            with patch.object(root, 'render_accounts', side_effect=AssertionError('rebuild on restore')), patch.object(root, 'request_avatar') as fetch:
+                for _ in range(3):
+                    if sys.platform == 'win32':
+                        root.iconify()
+                    else:
+                        root.withdraw()
+                    root.update()
+                    start_time = time.perf_counter()
+                    root.deiconify()
+                    root.update()
+                    print('Window restore %.1f ms' % ((time.perf_counter()-start_time)*1000), flush=True)
+                    assert before == root.tiles and anchor == canvas.yview()[0]
+                    check_visible()
+                fetch.assert_not_called()
+            root.search.insert(0, 'Demo 0999')
+            root.render_accounts()
+            root.update()
+            assert list(root.tiles) == [sid]
+            root.search.delete(0, 'end')
+            root.render_accounts()
+            root.update()
+            check_visible()
+            # Keep the animated pin in view, with a non-zero scroll offset.
+            canvas.yview_moveto(.001)
+            root.update()
+            old = dict(root.tiles)
+            anchor = canvas.yview()[0]
             status = root.status.cget('text')
+            sid = list(root.tiles)[3]
+            print('1000-row recycling, avatar identity, search and restore passed', flush=True)
             for _ in range(2):
                 times = []
                 samples = []
@@ -129,7 +213,7 @@ def measure_pin():
             root.avatar_images[sid] = avatar
             root.set_status('', 'success', sid)
             root.update()
-            assert root.toast_detail.cget('text') == 'Demo 31'
+            assert root.toast_detail.cget('text') == rows[sid]['name']
             assert root.toast_avatar.cget('image') is avatar
             root.set_status(app.LOGIN_PROMPT, 'pending')
             assert root.toast_avatar.cget('image') is root.brand_image

@@ -16,6 +16,7 @@ import time
 import tkinter as tk
 import queue
 import gc
+from functools import lru_cache
 import struct
 import customtkinter as ctk
 import zlib
@@ -97,6 +98,13 @@ def decode_avatar(data):
         side = min(source.size)
         left, top = (source.width - side) // 2, (source.height - side) // 2
         image = source.crop((left, top, left + side, top + side)).convert('RGBA').resize((192, 192), Image.Resampling.LANCZOS)
+    image.putalpha(avatar_mask())
+    return image
+
+
+@lru_cache(maxsize=1)
+def avatar_mask():
+    # The same immutable alpha mask is used for every 192 px thumbnail.
     radius = 40
     mask = Image.new('L', (192, 192))
     pixels = []
@@ -106,8 +114,7 @@ def decode_avatar(data):
             dy = max(radius - y - .5, 0, y + .5 - (192 - radius))
             pixels.append(round(255 * max(0, min(1, radius + .5 - math.hypot(dx, dy)))))
     mask.putdata(pixels)
-    image.putalpha(mask)
-    return image
+    return mask
 
 
 class Avatars:
@@ -1059,7 +1066,12 @@ class AccountList(ctk.CTkScrollableFrame):
         self.target = None
         self.drag_offset = None
         self.direct = False
-        self._parent_canvas.configure(yscrollincrement=1)
+        # Keep the logical scroll range independent of the native Tk window height.
+        self.content_height = 1
+        self.unbind('<Configure>')
+        self._parent_canvas.configure(yscrollincrement=1, yscrollcommand=self._scroll_changed)
+        self._parent_canvas.bind('<Configure>', self._viewport_changed, add='+')
+        self.viewport_callback = None
         # CustomTkinter 5.2.2 recenters the thumb on each drag event and
         # forces a full redraw. Keep its rendering, but batch its pointer input.
         track = self._scrollbar._canvas
@@ -1068,6 +1080,24 @@ class AccountList(ctk.CTkScrollableFrame):
         track.bind('<B1-Motion>', self.drag)
         track.bind('<ButtonRelease-1>', self.release)
         track.bind('<MouseWheel>', self.wheel)
+
+    def _scroll_changed(self, first, last):
+        self._scrollbar.set(first, last)
+        if self.viewport_callback:
+            self.viewport_callback()
+
+    def _viewport_changed(self, event):
+        if self.viewport_callback:
+            self.viewport_callback()
+
+    def set_extent(self, height):
+        self.content_height = max(1, height)
+        self._parent_canvas.configure(scrollregion=(0, 0, 1, self.content_height))
+
+    def set_window(self, top, height):
+        canvas = self._parent_canvas
+        canvas.coords(self._create_window_id, 0, top)
+        canvas.itemconfigure(self._create_window_id, height=height)
 
     def _mouse_wheel_all(self, event):
         if self.check_if_master_is_canvas(event.widget):
@@ -1081,7 +1111,7 @@ class AccountList(ctk.CTkScrollableFrame):
             return 'break'
         offset = top if self.target is None else self.target
         pixels = event.delta / 120 * 68 * self._scrollbar._get_widget_scaling()
-        self.target = min(1 - (bottom - top), max(0., offset - pixels / max(1, self.winfo_height())))
+        self.target = min(1 - (bottom - top), max(0., offset - pixels / self.content_height))
         self.direct = False
         return 'break'
 
@@ -1122,12 +1152,14 @@ class AccountList(ctk.CTkScrollableFrame):
         top, bottom = self._parent_canvas.yview()
         goal = min(self.target, max(0., 1 - (bottom - top)))
         distance = goal - top
-        if self.direct or abs(distance) * self.winfo_height() <= 2:
+        if self.direct or abs(distance) * self.content_height <= 2:
             offset = goal
             self.target = None
         else:
             offset = top + distance * (1 - math.exp(-26 * max(.012, dt)))
         self._parent_canvas.yview_moveto(offset)
+        if self.viewport_callback:
+            self.viewport_callback()
         return True
 
 
@@ -1304,7 +1336,14 @@ class App(ctk.CTk):
                                        font=ctk.CTkFont(self.display_font, 12, 'bold'))
         self.version_chip.grid(row=0, column=2, padx=(12, 14))
         self.status_kind = 'neutral'
+        self.shown_rows = []
+        self.free_cards = []
+        self.view_span = None
+        self.empty_label = None
+        self.window_origin = 0
+        self.account_list.viewport_callback = self.sync_viewport
         self.bind('<Configure>', self.on_resize, add='+')
+        self.account_list._parent_canvas.bind('<Map>', self.on_map, add='+')
         self.refresh_accounts()
         self.accounts_refresh_job = self.after(4000, self.refresh_loop)
         self.animate()
@@ -1418,6 +1457,10 @@ class App(ctk.CTk):
             pass
         return 'break'
 
+    def on_map(self, event):
+        if not self.cancel.is_set():
+            self.after_idle(self.sync_viewport)
+
     def on_resize(self, event):
         if event.widget != self:
             return
@@ -1432,6 +1475,9 @@ class App(ctk.CTk):
             self.status.configure(wraplength=max(1, int(width) - 4))
 
     def refresh_loop(self):
+        if not self.winfo_ismapped():
+            self.accounts_refresh_job = self.after(1000, self.refresh_loop)
+            return
         if self.pin_motion is not None or self.account_list.target is not None or self.account_list.drag_offset is not None:
             self.accounts_refresh_job = self.after(500, self.refresh_loop)
             return
@@ -1451,40 +1497,27 @@ class App(ctk.CTk):
             except Exception:
                 active = 0
             signature = (tuple((row['steam_id'], row.get('pinned', False)) for row in self.account_rows), active)
-            if self.account_signature is None or signature[0] != self.account_signature[0]:
-                self.account_signature = signature
+            previous = self.account_signature
+            self.account_signature = signature
+            if previous is None or signature[0] != previous[0]:
                 self.render_accounts(active)
             else:
-                self.account_signature = signature
-                effects = {fx['sid']: fx for fx in self.card_effects}
-                for row in self.account_rows:
-                    sid = row['steam_id']
-                    labels = self.account_labels.get(sid)
-                    effect = effects.get(sid)
-                    if labels is None or effect is None:
-                        continue
-                    name = ' '.join(str(row.get('name') or row.get('login') or sid).split())
-                    detail = (row.get('login') or sid)[:38]
-                    current = (int(sid) & 0xffffffff) == active
-                    state = '●  Сейчас' if current else 'Вход не завершён' if row.get('result') == 'invalid' else ''
-                    title_label, detail_label, state_label = labels
-                    if title_label.cget('text') != name[:38]:
-                        title_label.configure(text=name[:38])
-                    if detail_label.cget('text') != detail:
-                        detail_label.configure(text=detail)
-                    if state_label.cget('text') != state:
-                        self.ban_buttons[sid].grid(row=1 if state else 0, column=2, rowspan=1 if state else 2,
-                                                  sticky='n' if state else '', padx=6, pady=(2, 0) if state else 0)
-                        state_label.configure(text=state, fg_color='#193b37' if current else '#432539' if state else 'transparent', text_color='#b7e9c9' if current else '#e9a1b5')
-                    effect['active'] = current
+                # The last sync returns new row objects, even for an unchanged order.
+                rows = {r['steam_id']: r for r in self.account_rows}
+                if self.search.get().strip():
+                    self.update_listing()
+                else:
+                    self.shown_rows = [rows[r['steam_id']] for r in self.shown_rows]
+                    for fx in self.card_effects:
+                        self.update_card(fx, rows[fx['sid']], active)
             current = next((row for row in self.account_rows if (int(row['steam_id']) & 0xffffffff) == active), None)
             caption = 'Сейчас · ' + (current.get('name') or current['steam_id']) if current else 'Steam не запущен'
             if self.current_account.cget('text') != caption:
                 self.current_account.configure(text=caption)
             if reload_avatars:
                 self.avatar_attempts.clear()
-                for account in self.account_rows:
-                    self.request_avatar(account['steam_id'], force=True)
+                for sid in self.tiles:
+                    self.request_avatar(sid, force=True)
         except Exception as error:
             self.account_count.configure(text=str(error)[:80] if isinstance(error, ValueError) else 'Steam недоступен')
             return
@@ -1551,31 +1584,11 @@ class App(ctk.CTk):
     ROW_STEP = 80
 
     def move_pin(self, sid, pinned):
-        # Commit all final positions in one Tk event. Only the pin accent animates.
         self.account_list.reset_scroll()
         self.finish_pin()
-        tile = self.tiles[sid]
-        if self.pinned_only and not pinned:
-            tile.destroy()
-            self.ban_buttons.pop(sid, None)
-            del self.tiles[sid], self.account_labels[sid], self.avatar_labels[sid]
-            self.card_effects = [fx for fx in self.card_effects if fx['sid'] != sid]
-            self.account_count.configure(text=f'{len(self.tiles)} / {len(self.account_rows)}')
-            if not self.tiles:
-                self.list_extent.destroy()
-                self.empty_list()
-                return
-            self.list_extent.configure(height=round(len(self.tiles) * self.ROW_STEP * self.status._get_widget_scaling()))
-        self.tiles = {r['steam_id']: self.tiles[r['steam_id']] for r in self.account_rows if r['steam_id'] in self.tiles}
-        positions = {key: i for i, key in enumerate(self.tiles)}
-        for fx in self.card_effects:
-            index = positions[fx['sid']]
-            if index != fx['index']:
-                fx['index'] = index
-                fx['frame'].place(y=index * self.ROW_STEP + 4, relwidth=1)
+        self.update_listing()
         if sid in self.tiles:
-            button = tile.grid_slaves(row=0, column=4)[0]
-            button.configure(image=self.pin_icons[pinned], fg_color='#51387a' if pinned else 'transparent')
+            button = self.tiles[sid].grid_slaves(row=0, column=4)[0]
             self.begin_motion()
             self.pin_motion = (time.perf_counter(), button, pinned)
 
@@ -1611,74 +1624,170 @@ class App(ctk.CTk):
         empty = 'Нет сохранённых аккаунтов' if not self.account_rows else 'Ничего не найдено'
         if self.pinned_only and not self.search.get().strip():
             empty = 'Нажмите на булавку рядом с «Войти», чтобы закрепить аккаунт'
-        ctk.CTkLabel(self.account_list, text=empty, text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 16)).pack(pady=60)
+        self.empty_label = ctk.CTkLabel(self.account_list, text=empty, text_color=self.MUTED,
+                                        font=ctk.CTkFont(self.display_font, 16))
+        self.empty_label.pack(pady=60)
 
     def render_accounts(self, active=None):
-        if not hasattr(self, 'account_list'):
-            return
-        active = active if active is not None else (self.account_signature[1] if self.account_signature else 0)
         self.finish_pin()
         self.account_list.reset_scroll()
-        for widget in self.account_list.winfo_children():
-            widget.destroy()
-        self.avatar_labels = {}
-        self.card_effects = []
+        self.account_list._parent_canvas.yview_moveto(0)
+        self.update_listing()
+
+    def update_listing(self):
+        query = self.search.get().strip().casefold()
+        self.shown_rows = [r for r in self.account_rows if (not self.pinned_only or r.get('pinned'))
+                           and (not query or query in ' '.join(str(r.get(k, '')) for k in ('name', 'login', 'steam_id')).casefold())]
+        count = len(self.shown_rows)
+        caption = f'{count} / {len(self.account_rows)}'
+        if caption != self.account_count.cget('text'):
+            self.account_count.configure(text=caption)
+        if self.empty_label is not None:
+            self.empty_label.destroy()
+            self.empty_label = None
+        if not count:
+            self.empty_list()
+        step = self.ROW_STEP * self.status._get_widget_scaling()
+        self.account_list.set_extent(round(count * step) if count else round(2 * step))
+        self.view_span = None
+        self.sync_viewport()
+
+    def sync_viewport(self):
+        view = self.account_list
+        canvas = view._parent_canvas
+        height = canvas.winfo_height()
+        if height <= 1 or self.cancel.is_set() or self.state() == 'iconic':
+            return
+        scale = self.status._get_widget_scaling()
+        step = self.ROW_STEP * scale
+        total = len(self.shown_rows)
+        capacity = min(total, max(8, math.ceil(height / step) + 5))
+        top = max(0, int(canvas.canvasy(0) // step))
+        first = min(max(0, top - 2), total - capacity)
+        span = (first, capacity, scale)
+        if self.view_span == span:
+            return
+        self.view_span = span
+        # Rebase occasionally so thousands of rows never require a giant native child.
+        origin = first // 32 * 32
+        offset = round(origin * step)
+        view.set_window(offset, max(1, min(view.content_height - offset, round((32 + capacity) * step))))
+        old = {fx['sid']: fx for fx in self.card_effects}
+        rows = self.shown_rows[first:first + capacity]
+        keep = {r['steam_id'] for r in rows}
+        self.trim_avatar_queue(keep)
+        for sid, fx in old.items():
+            if sid not in keep:
+                if self.pin_motion and self.pin_motion[1] is fx['pin']:
+                    self.finish_pin()
+                self.free_cards.append(fx)
         self.tiles = {}
+        self.avatar_labels = {}
         self.ban_buttons = {}
         self.account_labels = {}
-        query = self.search.get().strip().casefold()
-        shown = [row for row in self.account_rows if (not self.pinned_only or row.get('pinned')) and query in ' '.join(str(row.get(key, '')) for key in ('name', 'login', 'steam_id')).casefold()]
-        self.account_count.configure(text=f'{len(shown)} / {len(self.account_rows)}')
-        if not shown:
-            self.empty_list()
-        if shown:
-            self.list_extent = tk.Frame(self.account_list, width=1, height=round(
-                len(shown) * self.ROW_STEP * self.status._get_widget_scaling()), bg=self.BG)
-            self.list_extent.pack(anchor='w')
-        for index, account in enumerate(shown):
-            sid = account['steam_id']
-            current = (int(sid) & 0xffffffff) == active
-            invalid = account.get('result') == 'invalid'
-            tile = ctk.CTkFrame(self.account_list, height=72, corner_radius=18, fg_color=self.ACTIVE_CARD if current else self.CARD, border_width=1, border_color='#8565a1' if current else self.EDGE)
-            tile.place(y=index * self.ROW_STEP + 4, relwidth=1)
-            tile.grid_propagate(False)
-            tile.grid_anchor('center')
-            tile.grid_rowconfigure((0, 1), weight=1, uniform='pair')
-            tile.grid_columnconfigure(1, weight=1)
+        self.card_effects = []
+        active = self.account_signature[1] if self.account_signature else 0
+        for index, row in enumerate(rows, first):
+            sid = row['steam_id']
+            fx = old.get(sid)
+            if fx is None:
+                if self.free_cards:
+                    fx = self.free_cards.pop()
+                    self.update_card(fx, row, active, recycle=True)
+                else:
+                    fx = self.create_card(row, index, active)
+            else:
+                self.update_card(fx, row, active)
+            tile = fx['frame']
+            if sid not in old or fx['index'] != index or self.window_origin != origin:
+                tile.place(y=(index - origin) * self.ROW_STEP + 4, relwidth=1)
+            fx['index'] = index
             self.tiles[sid] = tile
-            effect = {'sid': sid, 'frame': tile, 'hover': False, 'value': 0.0, 'index': index, 'active': current, 'colors': None}
-            self.card_effects.append(effect)
+            self.card_effects.append(fx)
+            self.avatar_labels[sid] = fx['avatar']
+            self.ban_buttons[sid] = fx['ban']
+            self.account_labels[sid] = fx['labels']
+            if sid not in old:
+                self.draw_ban(sid)
+                self.request_avatar(sid)
+        self.window_origin = origin
+        for fx in self.free_cards:
+            if fx['frame'].winfo_manager():
+                fx['frame'].place_forget()
+
+    def update_card(self, fx, row, active, recycle=False):
+        sid = row['steam_id']
+        current = (int(sid) & 0xffffffff) == active
+        name = ' '.join(str(row.get('name') or row.get('login') or sid).split())
+        detail = (row.get('login') or sid)[:38]
+        state = '●  Сейчас' if current else 'Вход не завершён' if row.get('result') == 'invalid' else ''
+        title_label, detail_label, state_label = fx['labels']
+        if title_label.cget('text') != name[:38]:
+            title_label.configure(text=name[:38])
+        if detail_label.cget('text') != detail:
+            detail_label.configure(text=detail)
+        if state_label.cget('text') != state:
+            fx['ban'].grid(row=1 if state else 0, column=2, rowspan=1 if state else 2,
+                           sticky='n' if state else '', padx=6, pady=(2, 0) if state else 0)
+            state_label.configure(text=state, fg_color='#193b37' if current else '#432539' if state else 'transparent',
+                                  text_color='#b7e9c9' if current else '#e9a1b5')
+        pinned = bool(row.get('pinned'))
+        if fx['pinned'] != pinned:
+            fx['pin'].configure(image=self.pin_icons[pinned], fg_color='#51387a' if pinned else 'transparent')
+            fx['pinned'] = pinned
+        if recycle or fx['active'] != current:
+            base = self.ACTIVE_CARD if current else self.CARD
+            edge = self.ACCENT if current else self.EDGE
+            fx['frame'].configure(fg_color=base, border_color=edge)
+            fx.update(sid=sid, active=current, hover=False, value=0., colors=(base, edge))
+        if recycle:
             picture = self.avatar_images.get(sid)
-            name = ' '.join(str(account.get('name') or account.get('login') or sid).split())
-            avatar = ctk.CTkLabel(tile, text='' if picture else name[:1].upper(), image=picture, width=42, height=42, corner_radius=0 if picture else 12, fg_color='transparent' if picture else '#604277', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 21, 'bold'))
-            avatar.grid_propagate(False)
-            avatar.grid(row=0, column=0, rowspan=2, padx=(14, 12), pady=8)
-            self.avatar_labels[sid] = avatar
-            title_label = ctk.CTkLabel(tile, text=name[:38], width=1, height=22, anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 15, 'bold'))
-            title_label.grid_propagate(False)
-            title_label.grid(row=0, column=1, sticky='sew', pady=(0, 0))
-            detail_label = ctk.CTkLabel(tile, text=(account.get('login') or sid)[:38], width=1, height=19, anchor='w', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 11))
-            detail_label.grid_propagate(False)
-            detail_label.grid(row=1, column=1, sticky='new', pady=(1, 0))
-            label = '●  Сейчас' if current else 'Вход не завершён' if invalid else ''
-            state_label = ctk.CTkLabel(tile, text=label, width=148, height=28, corner_radius=14, fg_color='#193b37' if current else '#432539' if label else 'transparent', text_color='#b7e9c9' if current else '#e9a1b5', font=ctk.CTkFont(self.display_font, 11))
-            state_label.grid(row=0, column=2, sticky='s', padx=6)
-            button = ctk.CTkButton(tile, width=146, height=24, corner_radius=12, hover_color='#594581',
-                                   font=ctk.CTkFont(self.display_font, 11, 'bold'),
-                                   command=lambda selected=sid: ban_status.details(self, selected, LANGUAGE == 'en'))
-            button.grid(row=1 if label else 0, column=2, rowspan=1 if label else 2,
-                        sticky='n' if label else '', padx=6, pady=(2, 0) if label else 0)
-            self.ban_buttons[sid] = button
-            self.draw_ban(sid)
-            ctk.CTkButton(tile, text='Войти', width=96, height=34, corner_radius=14, text_color='#e3d9ff', fg_color='#3a305a', hover_color='#594580', border_width=1, border_color='#554577', command=lambda selected=sid: self.account_action(selected)).grid(row=0, column=3, rowspan=2, padx=(8, 8))
-            pinned = bool(account.get('pinned'))
-            ctk.CTkButton(tile, text='', image=self.pin_icons[pinned], width=34, height=34,
-                          corner_radius=11, fg_color='#51387a' if pinned else 'transparent',
-                          hover_color='#634595', command=lambda selected=sid: self.toggle_pin(selected)
-                          ).grid(row=0, column=4, rowspan=2, padx=(0, 5))
-            ctk.CTkButton(tile, text='×', width=34, height=34, corner_radius=12, text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 18), fg_color='transparent', hover_color='#74445d', command=lambda selected=sid: self.account_action(selected, True)).grid(row=0, column=5, rowspan=2, padx=(0, 14))
-            self.account_labels[sid] = (title_label, detail_label, state_label)
-            self.request_avatar(sid)
+            avatar = fx['avatar']
+            avatar.configure(image=picture, text='' if picture else name[:1].upper(),
+                             corner_radius=0 if picture else 12, fg_color='transparent' if picture else '#604277')
+            if picture is None:
+                # CTkLabel 5.2.2 leaves its underlying Tk image set on configure(image=None).
+                avatar._label.configure(image='')
+
+    def create_card(self, account, index, active):
+        sid = account['steam_id']
+        current = (int(sid) & 0xffffffff) == active
+        invalid = account.get('result') == 'invalid'
+        tile = ctk.CTkFrame(self.account_list, height=72, corner_radius=18, fg_color=self.ACTIVE_CARD if current else self.CARD, border_width=1, border_color='#8565a1' if current else self.EDGE)
+        tile.grid_propagate(False)
+        tile.grid_anchor('center')
+        tile.grid_rowconfigure((0, 1), weight=1, uniform='pair')
+        tile.grid_columnconfigure(1, weight=1)
+        effect = {'sid': sid, 'frame': tile, 'hover': False, 'value': 0.0, 'index': index, 'active': current, 'colors': None}
+        picture = self.avatar_images.get(sid)
+        name = ' '.join(str(account.get('name') or account.get('login') or sid).split())
+        avatar = ctk.CTkLabel(tile, text='' if picture else name[:1].upper(), image=picture, width=42, height=42, corner_radius=0 if picture else 12, fg_color='transparent' if picture else '#604277', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 21, 'bold'))
+        avatar.grid_propagate(False)
+        avatar.grid(row=0, column=0, rowspan=2, padx=(14, 12), pady=8)
+        title_label = ctk.CTkLabel(tile, text=name[:38], width=1, height=22, anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 15, 'bold'))
+        title_label.grid_propagate(False)
+        title_label.grid(row=0, column=1, sticky='sew', pady=(0, 0))
+        detail_label = ctk.CTkLabel(tile, text=(account.get('login') or sid)[:38], width=1, height=19, anchor='w', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 11))
+        detail_label.grid_propagate(False)
+        detail_label.grid(row=1, column=1, sticky='new', pady=(1, 0))
+        label = '●  Сейчас' if current else 'Вход не завершён' if invalid else ''
+        state_label = ctk.CTkLabel(tile, text=label, width=148, height=28, corner_radius=14, fg_color='#193b37' if current else '#432539' if label else 'transparent', text_color='#b7e9c9' if current else '#e9a1b5', font=ctk.CTkFont(self.display_font, 11))
+        state_label.grid(row=0, column=2, sticky='s', padx=6)
+        button = ctk.CTkButton(tile, width=146, height=24, corner_radius=12, hover_color='#594581',
+                               font=ctk.CTkFont(self.display_font, 11, 'bold'),
+                               command=lambda: ban_status.details(self, effect['sid'], LANGUAGE == 'en'))
+        button.grid(row=1 if label else 0, column=2, rowspan=1 if label else 2,
+                    sticky='n' if label else '', padx=6, pady=(2, 0) if label else 0)
+        ctk.CTkButton(tile, text='Войти', width=96, height=34, corner_radius=14, text_color='#e3d9ff', fg_color='#3a305a', hover_color='#594580', border_width=1, border_color='#554577', command=lambda: self.account_action(effect['sid'])).grid(row=0, column=3, rowspan=2, padx=(8, 8))
+        pinned = bool(account.get('pinned'))
+        ctk.CTkButton(tile, text='', image=self.pin_icons[pinned], width=34, height=34,
+                      corner_radius=11, fg_color='#51387a' if pinned else 'transparent',
+                      hover_color='#634595', command=lambda: self.toggle_pin(effect['sid'])
+                      ).grid(row=0, column=4, rowspan=2, padx=(0, 5))
+        ctk.CTkButton(tile, text='×', width=34, height=34, corner_radius=12, text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 18), fg_color='transparent', hover_color='#74445d', command=lambda: self.account_action(effect['sid'], True)).grid(row=0, column=5, rowspan=2, padx=(0, 14))
+        effect.update(avatar=avatar, labels=(title_label, detail_label, state_label),
+                      ban=button, pin=tile.grid_slaves(row=0, column=4)[0], pinned=pinned)
+        return effect
 
     def hovered_tile(self):
         # Resolve the widget under the pointer once, including nested Tk labels and canvases.
@@ -1759,6 +1868,23 @@ class App(ctk.CTk):
                 self.messages.put(('result', ticket, (sid, 'success' if confirmed else 'pending', status)))
         threading.Thread(target=worker, daemon=False).start()
 
+    def trim_avatar_queue(self, keep):
+        # The UI thread is the sole producer. Leave in-flight fetches alone.
+        pending = []
+        while True:
+            try:
+                sid = self.avatar_queue.get_nowait()
+            except queue.Empty:
+                break
+            if sid in keep or sid == self.toast_sid:
+                pending.append(sid)
+            else:
+                self.avatar_pending.discard(sid)
+                self.avatar_attempts.pop(sid, None)
+            self.avatar_queue.task_done()
+        for sid in pending:
+            self.avatar_queue.put(sid)
+
     def request_avatar(self, sid, force=False):
         if sid in self.avatar_pending or (not force and (sid in self.avatar_images or time.monotonic() - self.avatar_attempts.get(sid, -1000) < 30)):
             return
@@ -1779,6 +1905,7 @@ class App(ctk.CTk):
                 image = None
                 self.avatar_failures[sid] = type(error).__name__ + ': ' + str(error)[:160]
             self.messages.put(('avatar', sid, image))
+            self.avatar_queue.task_done()
 
     @staticmethod
     def blend(first, second, fraction):
@@ -1788,6 +1915,11 @@ class App(ctk.CTk):
 
     def animate(self):
         now = time.perf_counter()
+        if not self.winfo_ismapped():
+            self.finish_pin()
+            self.animation_last = self.animation_next = now
+            self.animation_job = self.after(120, self.animate)
+            return
         elapsed = now - self.animation_last
         dt = max(0, min(.1, elapsed))
         self.animation_last = now
@@ -2075,6 +2207,12 @@ class App(ctk.CTk):
                 if stage == 'avatar':
                     self.avatar_pending.discard(identifier)
                     if payload is not None:
+                        if len(self.avatar_images) >= 128:
+                            discard = next((key for key in self.avatar_images
+                                            if key not in self.tiles and key != self.toast_sid), None)
+                            if discard is not None:
+                                self.avatar_images.pop(discard)
+                                self.avatar_attempts.pop(discard, None)
                         self.avatar_images[identifier] = ctk.CTkImage(light_image=payload, dark_image=payload, size=(42, 42))
                         if identifier == self.toast_sid and self.toast is not None and self.toast_text:
                             self.toast_avatar.configure(image=self.avatar_images[identifier])
@@ -2151,6 +2289,7 @@ class App(ctk.CTk):
         self.set_status('Ошибка интерфейса. Перезапустите приложение.', 'error')
 
     def close(self):
+        self.account_list.viewport_callback = None
         self.finish_pin()
         self.cancel.set()
         self.validation_cancel.set()
