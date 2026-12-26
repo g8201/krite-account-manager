@@ -23,6 +23,8 @@ def check():
             context.enter_context(patch('app_en.refresh_discord_icon', side_effect=lambda value: dict(value)))
             context.enter_context(patch('ban_status.public_status', return_value={'vac':False}))
             root = App()
+            root.after(1200,root.quit)
+            root.mainloop()
             root.update()
             root.tabs.set('Bulk import')
             root.update()
