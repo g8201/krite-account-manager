@@ -12,11 +12,6 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
-      - name: Check out pinned Nova UI patch
-        uses: actions/checkout@v4
-        with:
-          ref: ba636f894dd26ec5f2c41093d4bda320cc8392ee
-          path: nova-ui-source
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -28,10 +23,6 @@ jobs:
           $version = "1.0.$env:GITHUB_RUN_NUMBER"
           Set-Content -Path build_info.py -Value "VERSION = '$version'" -Encoding utf8
           python -m pip install -r requirements-build.txt
-          git apply --check nova-ui-source/ui/nova/Krite-Nova-UI.patch
-          if ($LASTEXITCODE -ne 0) { throw "Nova UI patch validation failed" }
-          git apply nova-ui-source/ui/nova/Krite-Nova-UI.patch
-          if ($LASTEXITCODE -ne 0) { throw "Nova UI patch application failed" }
           python make_english.py
           python -m unittest discover -s . -q
           if ($LASTEXITCODE -ne 0) { throw "Unit tests failed" }
@@ -104,3 +95,4 @@ jobs:
         run: |
           $version = "1.0.$env:GITHUB_RUN_NUMBER"
           gh release create "v$version" 'installer-out/krite-account-manager-setup.exe' 'installer-out/krite-account-manager-setup.exe.sha256' --title "Krite Account Manager v$version" --generate-notes --target "$env:GITHUB_SHA"
+
