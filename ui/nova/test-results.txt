@@ -1,0 +1,9 @@
+Idle UI timer: 56.1 Hz, median 16.7 ms, p95 19.8 ms
+Scroll UI timer: 43.2 Hz, p95 24.4 ms
+Persistent account/card/image identity, sidebar transitions and pin reorder: PASS
+Layout 100% / 900x600: PASS
+Layout 125% / 900x600: PASS
+Layout 150% / 900x600: PASS
+Layout 200% / 900x600: PASS
+Notification show/dismiss: PASS; no Steam launched
+PASS: warm and stale images, offline refresh, tab switch, scroll and return, 185 cached avatars
