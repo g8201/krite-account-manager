@@ -3,6 +3,7 @@ import ast
 from pathlib import Path
 
 TRANSLATIONS = {
+    'Текущий аккаунт': 'Current account',
     'Выполнение действия': 'Working',
     'Не удалось выполнить действие': 'Action failed',
     'Выберите аккаунт': 'Select an account',
