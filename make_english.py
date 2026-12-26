@@ -3,6 +3,23 @@ import ast
 from pathlib import Path
 
 TRANSLATIONS = {
+    'Не удалось прочитать сохранённый токен. Добавьте аккаунт повторно.': 'Could not read the saved token. Add the account again.',
+    'Сохранённый токен отсутствует. Повторите массовую загрузку.': 'Saved token is missing. Repeat bulk import.',
+    'SteamID сохранённого токена не совпадает с аккаунтом.': 'Saved token SteamID does not match the account.',
+    'Выберите группу.': 'Select a group.',
+    'Укажите уникальное название группы: 1–60 символов.': 'Enter a unique group name: 1–60 characters.',
+    'Повреждён список групп.': 'Group list is corrupted.',
+    'Группы': 'Groups',
+    'Все группы': 'All groups',
+    'Без группы': 'Ungrouped',
+    ' · Массовая загрузка': ' · Bulk import',
+    'Название группы': 'Group name',
+    'Создать группу': 'Create group',
+    'Переименовать': 'Rename',
+    'Удалить группу': 'Delete group',
+    'Добавить в группу': 'Add to group',
+    'Убрать из группы': 'Remove from group',
+
     'Проверить баны': 'Check bans',
     'Успешный вход в аккаунт «': 'Signed in to «',
     'Успешный вход в аккаунт': 'Signed in to Steam',

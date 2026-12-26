@@ -16,7 +16,7 @@ class BulkTests(unittest.TestCase):
         with fixture() as (store, registry, launch):
             registry['SteamPath'] = (str(store.root), 1)
             before = dict(registry)
-            with patch.object(sys, 'platform', 'win32'), patch.object(app, 'protect', return_value='encrypted'), patch.object(app, 'close_steam') as close:
+            with patch.object(sys, 'platform', 'win32'), patch.object(app, 'protect', return_value='encrypted'), patch.object(app, 'unprotect', return_value=token(sub=C)), patch.object(app, 'close_steam') as close:
                 report = app.import_tokens('\n' + token(sub=A) + '\n' + token(sub=C) + '\n' + token(sub=A) + '\nbad-token\n')
             self.assertEqual((report['saved'], report['duplicates'], report['errors']), (2, 1, 1))
             self.assertFalse(report['launched'])
@@ -25,7 +25,7 @@ class BulkTests(unittest.TestCase):
             self.assertEqual(registry, before)
             users = store.document()['users']
             self.assertEqual(users[A]['AccountName'], 'first')
-            self.assertEqual(users[C]['AccountName'], 'user_' + C)
+            self.assertEqual(users[C]['AccountName'], 'user_' + C[-6:])
             self.assertEqual(users[C]['AutoLogin'], '0')
             self.assertEqual(users[B]['Custom'], 'also keep')
             self.assertEqual({row['steam_id'] for row in store.sync()}, {A, B, C})
@@ -37,12 +37,12 @@ class BulkTests(unittest.TestCase):
     def test_launch_mode_starts_once_after_all_accounts_saved(self):
         with fixture() as (store, registry, launch):
             registry['SteamPath'] = (str(store.root), 1)
-            with patch.object(sys, 'platform', 'win32'), patch.object(app, 'protect', return_value='encrypted'):
+            with patch.object(sys, 'platform', 'win32'), patch.object(app, 'protect', return_value='encrypted'), patch.object(app, 'unprotect', return_value=token(sub=C)):
                 report = app.import_tokens(token(sub=A) + '\n' + token(sub=C), launch=True)
             self.assertEqual(report['saved'], 2)
             self.assertTrue(report['launched'])
             launch.assert_called_once()
-            self.assertEqual(registry['AutoLoginUser'][0], 'user_' + C)
+            self.assertEqual(registry['AutoLoginUser'][0], 'user_' + C[-6:])
             self.assertEqual(store.document()['users'][C]['MostRecent'], '1')
 
     def test_invalid_only_never_touches_steam(self):
@@ -64,7 +64,7 @@ class BulkTests(unittest.TestCase):
     def test_failed_launch_retains_saved_accounts(self):
         with fixture(fail=True) as (store, registry, launch):
             registry['SteamPath'] = (str(store.root), 1)
-            with patch.object(sys, 'platform', 'win32'), patch.object(app, 'protect', return_value='encrypted'):
+            with patch.object(sys, 'platform', 'win32'), patch.object(app, 'protect', return_value='encrypted'), patch.object(app, 'unprotect', return_value=token(sub=C)):
                 report = app.import_tokens(token(sub=C), launch=True)
             self.assertEqual(report['saved'], 1)
             self.assertFalse(report['launched'])
@@ -83,7 +83,7 @@ class BulkTests(unittest.TestCase):
                     if count == 1:
                         raise OSError('synthetic write failure')
                 return real_replace(source, target)
-            with patch.object(sys, 'platform', 'win32'), patch.object(app, 'protect', return_value='encrypted'), patch.object(app.os, 'replace', side_effect=fail_once):
+            with patch.object(sys, 'platform', 'win32'), patch.object(app, 'protect', return_value='encrypted'), patch.object(app, 'unprotect', return_value=token(sub=C)), patch.object(app.os, 'replace', side_effect=fail_once):
                 report = app.import_tokens(token(sub=C) + '\n' + token(sub=B))
             self.assertEqual((report['saved'], report['errors']), (1, 1))
             self.assertNotIn(C, store.document()['users'])
@@ -106,7 +106,7 @@ class BulkTests(unittest.TestCase):
     def test_batch_backups_remain_unique_with_coarse_windows_clock(self):
         with fixture() as (store, registry, launch):
             registry['SteamPath'] = (str(store.root), 1)
-            with patch.object(sys, 'platform', 'win32'), patch.object(app, 'protect', return_value='encrypted'), patch.object(app.time, 'time_ns', return_value=12345):
+            with patch.object(sys, 'platform', 'win32'), patch.object(app, 'protect', return_value='encrypted'), patch.object(app, 'unprotect', return_value=token(sub=C)), patch.object(app.time, 'time_ns', return_value=12345):
                 report = app.import_tokens(token(sub=A) + '\n' + token(sub=C), launch=True)
             self.assertEqual(report['saved'], 2, report)
             self.assertTrue(report['launched'], report)

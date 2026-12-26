@@ -74,6 +74,26 @@ def check():
         launch.assert_not_called()
         root.tabs.set('Аккаунты')
         root.update()
+        root.tabs.set('Группы')
+        root.update()
+        root.group_name.insert(0, 'Smoke group')
+        root.group_action('create')
+        assert root.group_pick.get() == 'Smoke group'
+        root.group_account.set(next(key for key, value in root.group_accounts.items() if value == A))
+        root.group_action('assign')
+        root.group_filter.set('Smoke group')
+        root.render_accounts()
+        assert [row['steam_id'] for row in root.shown_rows] == [A]
+        root.group_name.delete(0, 'end')
+        root.group_name.insert(0, 'Renamed group')
+        root.group_action('rename')
+        assert root.group_pick.get() == 'Renamed group'
+        root.group_action('delete')
+        assert store.load()['groups'] == {}
+        root.group_filter.set('Все группы')
+        root.render_accounts()
+        root.tabs.set('Аккаунты')
+        root.update()
         initial_phase = root.phase
         end = time.monotonic() + .6
         while time.monotonic() < end:

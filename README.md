@@ -39,6 +39,14 @@ The **Bulk import** tab accepts 1–1000 tokens, one per line, up to 4 MB. Save-
 
 `python -m unittest discover -s . -q`, `python gui_smoke.py`, and `python gui_english_smoke.py` exercise synthetic accounts, both batch modes, no-launch behavior, selection preservation, duplicate detection, invalid input, partial write rollback, launch failure and the new UI. These checks use mocked Windows registry/DPAPI/process calls on Linux. No Windows executable or installer was built in this environment; real Steam sign-in and DPAPI on Windows remain unverified. Run `build.cmd` on Windows with Python 3.12 to build both executables and, when Inno Setup is present, the installer.
 
+## Группы и источник аккаунта / Groups and import source
+
+У аккаунтов из массовой загрузки отображается отметка «Массовая загрузка». Вкладка **Группы** позволяет создать группу с собственным названием, переименовать или удалить её, выбрать аккаунт из списка и добавить его в группу либо убрать из неё. Один аккаунт состоит в одной группе. Удаление группы сохраняет аккаунты. На вкладке **Аккаунты** доступен фильтр по группе. Названия и состав сохраняются после перезапуска.
+
+Для импортированных токенов Krite хранит отдельную копию, защищённую Windows DPAPI текущего пользователя, и повторно подготавливает её при нажатии «Войти». Старые записи массового импорта распознаются по служебному имени и восстанавливаются из существующего локального кэша, если он ещё доступен. Если Steam уже удалил этот токен, программа просит повторить импорт. Удаление аккаунта удаляет отдельную сохранённую копию. Подтверждение фактического входа требует проверки с настоящим аккаунтом в Steam.
+
+The **Groups** tab supports named groups, renaming, deletion and assigning an account selected from the saved list. Each account belongs to at most one group. Removing a group keeps its accounts. The account list has a group filter and displays bulk-import origin. Imported credentials are saved separately using Windows user DPAPI and reapplied on sign-in. Legacy imports recover their credential from Steam's existing cache when available; missing credentials require reimport. Actual Steam sign-in remains target-dependent.
+
 ## Build
 
 On Windows with Python 3.12 and Inno Setup 6.7.4:

@@ -28,6 +28,9 @@ def check():
             root.update()
             assert root.bulk_tokens.winfo_viewable()
             assert root.bulk_save.cget('text') == 'Save batch'
+            root.tabs.set('Groups')
+            root.update()
+            assert root.group_name.winfo_viewable()
             root.tabs.set('Accounts')
             assert LANGUAGE == 'en'
             assert root.add_button.cget('text') == '+  Add account'

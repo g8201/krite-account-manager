@@ -260,6 +260,53 @@ def protect(token, login):
         if output.pbData:
             kernel.LocalFree(output.pbData)
 
+def token_vault_path():
+    return Path(os.environ['LOCALAPPDATA']) / 'krite-token-login' / 'tokens.vdf'
+
+def unprotect(encoded, login):
+    """Use Windows DPAPI for the current Windows user's saved credential."""
+
+    class Blob(ctypes.Structure):
+        _fields_ = [('cbData', wintypes.DWORD), ('pbData', ctypes.POINTER(ctypes.c_ubyte))]
+    raw = bytes.fromhex(encoded)
+    secret = ctypes.create_string_buffer(raw)
+    entropy = ctypes.create_string_buffer(login.encode('utf-8'))
+    source = Blob(len(raw), ctypes.cast(secret, ctypes.POINTER(ctypes.c_ubyte)))
+    extra = Blob(len(login.encode('utf-8')), ctypes.cast(entropy, ctypes.POINTER(ctypes.c_ubyte)))
+    output = Blob()
+    library = ctypes.WinDLL('crypt32', use_last_error=True)
+    library.CryptUnprotectData.argtypes = [ctypes.POINTER(Blob), ctypes.c_void_p, ctypes.POINTER(Blob), ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(Blob)]
+    library.CryptUnprotectData.restype = wintypes.BOOL
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel.LocalFree.restype = ctypes.c_void_p
+    try:
+        if not library.CryptUnprotectData(ctypes.byref(source), None, ctypes.byref(extra), None, None, 1, ctypes.byref(output)):
+            raise ValueError('Could not read the saved token. Add the account again.')
+        return ctypes.string_at(output.pbData, output.cbData).decode('ascii')
+    finally:
+        if output.pbData:
+            ctypes.memset(output.pbData, 0, output.cbData)
+            kernel.LocalFree(output.pbData)
+
+def saved_token(root, sid, login):
+    path = token_vault_path()
+    vault = parse_vdf(path.read_text(encoding='utf-8-sig')) if path.exists() else {}
+    record = branch(vault, 'tokens').get(sid)
+    if isinstance(record, dict):
+        token = unprotect(record['data'], record['login'])
+    else:
+        path = Path(os.environ['LOCALAPPDATA']) / 'Steam' / 'local.vdf'
+        local = parse_vdf(path.read_text(encoding='utf-8-sig')) if path.exists() else {}
+        key = format(zlib.crc32(login.encode('utf-8')) & 4294967295, 'x') + '1'
+        encoded = branch(local, 'MachineUserConfigStore', 'Software', 'Valve', 'Steam', 'ConnectCache').get(key)
+        if not isinstance(encoded, str):
+            raise ValueError('Saved token is missing. Repeat bulk import.')
+        token = unprotect(encoded, login)
+    if claims(token)['sub'] != sid:
+        raise ValueError('Saved token SteamID does not match the account.')
+    return token
+
 def steam_is_running():
     processes = subprocess.run(['tasklist', '/FO', 'CSV', '/NH'], capture_output=True, creationflags=134217728, check=True, timeout=5).stdout.lower()
     return b'"steam.exe"' in processes or b'"steamwebhelper.exe"' in processes
@@ -485,7 +532,7 @@ def install_token(token, login, *, launch=True, manage_client=True):
     import winreg
     data = claims(token)
     requested_login = login.strip()
-    login = requested_login or 'user_' + (data['sub'][-6:] if launch else data['sub'])
+    login = requested_login or 'user_' + data['sub'][-6:]
     if not re.fullmatch('[A-Za-z0-9_]{2,64}', login):
         raise ValueError('Login must have 2–64 Latin letters, digits or _.')
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, 'Software\\Valve\\Steam') as key:
@@ -505,7 +552,9 @@ def install_token(token, login, *, launch=True, manage_client=True):
     previous_pid = active_session()[0] if launch else 0
     encrypted = protect(token, login)
     paths = [steam / 'config' / 'config.vdf', steam / 'config' / 'loginusers.vdf', Path(os.environ['LOCALAPPDATA']) / 'Steam' / 'local.vdf']
+    paths.append(token_vault_path())
     documents = [parse_vdf(p.read_text(encoding='utf-8-sig')) if p.exists() else {} for p in paths]
+    branch(documents[3], 'tokens')[data['sub']] = {'login': login, 'data': encrypted}
     persona_path, persona_document, warning = optional_invisible_preferences(steam, data['sub']) if launch else (None, None, '')
     if persona_path is not None:
         paths.append(persona_path)
@@ -533,6 +582,8 @@ def install_token(token, login, *, launch=True, manage_client=True):
     else:
         entry.setdefault('MostRecent', '0')
         entry.setdefault('AutoLogin', '0')
+    if not launch:
+        entry['KriteSource'] = 'bulk'
     entry.setdefault('PersonaName', login)
     cache_key = format(zlib.crc32(login.encode('utf-8')) & 4294967295, 'x') + '1'
     branch(documents[2], 'MachineUserConfigStore', 'Software', 'Valve', 'Steam', 'ConnectCache')[cache_key] = encrypted
@@ -570,7 +621,7 @@ def install_token(token, login, *, launch=True, manage_client=True):
             if launch:
                 winreg.SetValueEx(key, 'AutoLoginUser', 0, winreg.REG_SZ, login)
                 winreg.SetValueEx(key, 'RememberPassword', 0, winreg.REG_DWORD, 1)
-                subprocess.Popen([str(executable)], cwd=steam)
+                launch_external(executable)
         except Exception:
             for path in reversed(changed):
                 if original[path] is None:
@@ -664,10 +715,13 @@ class Accounts:
         if not isinstance(result, dict) or not isinstance(result.get('accounts'), dict) or (not isinstance(result.get('removed'), list)):
             raise ValueError('Krite account list is corrupted. Original file was preserved.')
         for sid, account in result['accounts'].items():
-            if not re.fullmatch('7656119\\d{10}', sid) or not isinstance(account, dict) or account.get('steam_id') != sid or (not all((isinstance(account.get(field, ''), str) for field in ('name', 'login', 'timestamp')))):
+            if not re.fullmatch('7656119\\d{10}', sid) or not isinstance(account, dict) or account.get('steam_id') != sid or (not all((isinstance(account.get(field, ''), str) for field in ('name', 'login', 'timestamp', 'group_id', 'source')))):
                 raise ValueError('Krite history entry is corrupted. Original file was preserved.')
         if not all((isinstance(sid, str) and re.fullmatch('7656119\\d{10}', sid) for sid in result['removed'])):
             raise ValueError('Deleted account list is corrupted.')
+        groups = result.get('groups', {})
+        if not isinstance(groups, dict) or not all((isinstance(k, str) and isinstance(v, str) for k, v in groups.items())):
+            raise ValueError('Group list is corrupted.')
         return result
 
     def save(self, data):
@@ -697,7 +751,7 @@ class Accounts:
             if not fields.get('accountname') and (not fields.get('personaname')):
                 continue
             previous = state['accounts'].get(sid, {})
-            state['accounts'][sid] = {'steam_id': sid, 'login': fields.get('accountname', ''), 'name': fields.get('personaname') or fields.get('accountname', sid), 'timestamp': fields.get('timestamp', '0'), 'remembered': fields.get('rememberpassword') == '1', 'result': previous.get('result', ''), 'pinned': previous.get('pinned') is True}
+            state['accounts'][sid] = {'steam_id': sid, 'login': fields.get('accountname', ''), 'name': fields.get('personaname') or fields.get('accountname', sid), 'timestamp': fields.get('timestamp', '0'), 'remembered': fields.get('rememberpassword') == '1', 'result': previous.get('result', ''), 'pinned': previous.get('pinned') is True, 'group_id': previous.get('group_id', ''), 'source': 'bulk' if fields.get('kritesource') == 'bulk' or fields.get('accountname') == 'user_' + sid else previous.get('source', '')}
         stale = removed.intersection(users)
         if stale:
             try:
@@ -718,6 +772,34 @@ class Accounts:
         if not self.state.exists() or self.load() != state:
             self.save(state)
         return sorted(state['accounts'].values(), key=lambda account: (not account.get('pinned', False), str(account.get('name', '')).casefold(), account['steam_id']))
+
+    def edit_group(self, name, group_id=None, delete=False):
+        state = self.load()
+        groups = state.setdefault('groups', {})
+        if group_id is not None and group_id not in groups:
+            raise ValueError('Select a group.')
+        if delete:
+            del groups[group_id]
+            for account in state['accounts'].values():
+                if account.get('group_id') == group_id:
+                    account['group_id'] = ''
+        else:
+            name = ' '.join(name.split())
+            if name in ('All groups', 'Ungrouped', 'Select a group.') or not 1 <= len(name) <= 60 or any((n.casefold() == name.casefold() for key, n in groups.items() if key != group_id)):
+                raise ValueError('Enter a unique group name: 1–60 characters.')
+            group_id = group_id or uuid.uuid4().hex
+            groups[group_id] = name
+        self.save(state)
+        return group_id
+
+    def assign_group(self, sid, group_id):
+        state = self.load()
+        if sid not in state['accounts'] or sid in state['removed']:
+            raise ValueError('Account not found. Refresh the list.')
+        if group_id and group_id not in state.get('groups', {}):
+            raise ValueError('Select a group.')
+        state['accounts'][sid]['group_id'] = group_id
+        self.save(state)
 
     def toggle_pin(self, sid):
         state = self.load()
@@ -743,6 +825,13 @@ class Accounts:
         known = state['accounts'].get(sid)
         if sid not in users and known is None:
             raise ValueError('Account not found. Refresh the list.')
+        raw = users.get(sid, known or {})
+        login = next((v for k, v in raw.items() if k.casefold() in ('accountname', 'login')), '')
+        imported = raw.get('KriteSource') == 'bulk' or (known or {}).get('source') == 'bulk' or login == 'user_' + sid
+        if not remove and imported:
+            token = saved_token(self.root, sid, login)
+            target_login = 'user_' + sid[-6:] if login == 'user_' + sid else login
+            return install_token(token, target_login)
         executable = self.root / 'steam.exe'
         close_steam(executable)
         previous_pid = active_session()[0]
@@ -779,6 +868,12 @@ class Accounts:
             config_doc = parse_vdf(config_path.read_text(encoding='utf-8-sig')) if config_path.exists() else {}
             disable_chooser(config_doc)
         paths = (self.path, self.state) if remove else (self.path, self.state, config_path)
+        vault_path = token_vault_path()
+        vault = None
+        if remove and vault_path.exists():
+            vault = parse_vdf(vault_path.read_text(encoding='utf-8-sig'))
+            branch(vault, 'tokens').pop(sid, None)
+            paths += (vault_path,)
         persona_path = None
         warning = ''
         if not remove:
@@ -802,6 +897,8 @@ class Accounts:
             try:
                 atomic_write(self.path, dump_vdf(doc).encode('utf-8'))
                 self.save(state)
+                if vault is not None:
+                    atomic_write(vault_path, dump_vdf(vault).encode('utf-8'))
                 if not remove:
                     atomic_write(config_path, dump_vdf(config_doc).encode('utf-8'))
                     if persona_path is not None:
@@ -1263,9 +1360,12 @@ class App(ctk.CTk):
         self.tabs.grid(row=1, column=0, rowspan=2, sticky='nsew', padx=19, pady=(0, 6))
         accounts_tab = self.tabs.add('Accounts')
         accounts_tab.columnconfigure(0, weight=1)
-        accounts_tab.rowconfigure(1, weight=1)
+        accounts_tab.rowconfigure(2, weight=1)
         bulk_tab = self.tabs.add('Bulk import')
         self.build_bulk_tab(bulk_tab)
+        self.build_groups_tab(self.tabs.add('Groups'))
+        self.group_filter = ctk.CTkOptionMenu(accounts_tab, values=['All groups'], command=lambda _: self.render_accounts(), width=240, fg_color=self.CARD, button_color='#76539c')
+        self.group_filter.grid(row=1, column=0, sticky='w', padx=11, pady=(0, 6))
         tools = ctk.CTkFrame(accounts_tab, height=54, corner_radius=0, fg_color=self.BG)
         self.tools_panel = tools
         tools.grid(row=0, column=0, sticky='ew', padx=11, pady=(0, 4))
@@ -1286,7 +1386,7 @@ class App(ctk.CTk):
         self.ban_check = ctk.CTkButton(tools, text='Check bans', width=126, height=36, corner_radius=12, fg_color='#473368', hover_color='#60428b', command=self.check_bans)
         self.ban_check.grid(row=0, column=5, padx=(8, 0))
         self.account_list = AccountList(accounts_tab, fg_color='transparent', scrollbar_button_color='#403853', scrollbar_button_hover_color='#a57bc4')
-        self.account_list.grid(row=1, column=0, sticky='nsew', padx=(0, 0), pady=(0, 10))
+        self.account_list.grid(row=2, column=0, sticky='nsew', padx=(0, 0), pady=(0, 10))
         self.token_bar = ctk.CTkFrame(self, corner_radius=17, fg_color=self.CARD, border_width=1, border_color=self.EDGE)
         self.token_bar.grid(row=3, column=0, sticky='ew', padx=26, pady=(0, 12))
         self.token_bar.columnconfigure(0, weight=1)
@@ -1328,6 +1428,95 @@ class App(ctk.CTk):
         self.gc_job = self.after(2000, self.collect_ui_cycles)
         if sys.platform == 'win32':
             self.after(350, self.check_updates)
+
+    def account_detail(self, account):
+        detail = (account.get('login') or account['steam_id'])[:24]
+        if account.get('source') == 'bulk':
+            detail += ' · Bulk import'
+        group = self.group_names.get(account.get('group_id'))
+        if group:
+            detail += ' · ' + group
+        return detail
+
+    def build_groups_tab(self, tab):
+        self.group_ids = {}
+        self.group_names = {}
+        tab.columnconfigure(0, weight=1)
+        tab.rowconfigure(5, weight=1)
+        self.group_pick = ctk.CTkOptionMenu(tab, values=['Select a group.'], command=self.select_group)
+        self.group_pick.grid(row=0, column=0, sticky='ew', padx=16, pady=10)
+        self.group_name = ctk.CTkEntry(tab, placeholder_text='Group name', height=38)
+        self.group_name.grid(row=1, column=0, sticky='ew', padx=16, pady=6)
+        buttons = ctk.CTkFrame(tab, fg_color='transparent')
+        buttons.grid(row=2, column=0, sticky='w', padx=16, pady=6)
+        for title, action in [('Create group', 'create'), ('Rename', 'rename'), ('Delete group', 'delete')]:
+            ctk.CTkButton(buttons, text=title, command=lambda a=action: self.group_action(a), fg_color='#76539c').pack(side='left', padx=(0, 8))
+        self.group_account = ctk.CTkOptionMenu(tab, values=['No saved accounts'])
+        self.group_account.grid(row=3, column=0, sticky='ew', padx=16, pady=10)
+        buttons = ctk.CTkFrame(tab, fg_color='transparent')
+        buttons.grid(row=4, column=0, sticky='w', padx=16, pady=6)
+        ctk.CTkButton(buttons, text='Add to group', command=lambda: self.group_action('assign'), fg_color='#76539c').pack(side='left', padx=(0, 8))
+        ctk.CTkButton(buttons, text='Remove from group', command=lambda: self.group_action('unassign'), fg_color='#76539c').pack(side='left')
+        self.group_members = ctk.CTkTextbox(tab, state='disabled')
+        self.group_members.grid(row=5, column=0, sticky='nsew', padx=16, pady=10)
+
+    def select_group(self, name):
+        self.group_name.delete(0, 'end')
+        if name in self.group_ids:
+            self.group_name.insert(0, name)
+        self.refresh_groups_ui()
+
+    def refresh_groups_ui(self):
+        state = self.accounts.load()
+        self.group_names = state.get('groups', {})
+        self.group_ids = {name: key for key, name in self.group_names.items()}
+        names = sorted(self.group_ids, key=str.casefold)
+        selected = self.group_pick.get()
+        self.group_pick.configure(values=names or ['Select a group.'])
+        if selected not in names:
+            self.group_pick.set(names[0] if names else 'Select a group.')
+        filters = ['All groups', 'Ungrouped'] + names
+        selected = self.group_filter.get()
+        self.group_filter.configure(values=filters)
+        if selected not in filters:
+            self.group_filter.set('All groups')
+        self.group_accounts = {row['steam_id'] + ' · ' + str(row.get('name', '')): row['steam_id'] for row in self.account_rows}
+        values = list(self.group_accounts) or ['No saved accounts']
+        selected = self.group_account.get()
+        self.group_account.configure(values=values)
+        if selected not in values:
+            self.group_account.set(values[0])
+        gid = self.group_ids.get(self.group_pick.get())
+        members = [self.account_detail(row) + ' · ' + row['steam_id'] for row in self.account_rows if gid and row.get('group_id') == gid]
+        self.group_members.configure(state='normal')
+        self.group_members.delete('1.0', 'end')
+        self.group_members.insert('1.0', '\n'.join(members))
+        self.group_members.configure(state='disabled')
+
+    def group_action(self, action):
+        if self.busy or self.accounts is None:
+            self.set_status('Wait for the current operation to finish', 'pending')
+            return
+        gid = self.group_ids.get(self.group_pick.get())
+        try:
+            if action in ('assign', 'unassign'):
+                sid = self.group_accounts.get(self.group_account.get())
+                if action == 'assign' and (not gid):
+                    raise ValueError('Select a group.')
+                self.accounts.assign_group(sid, gid if action == 'assign' else '')
+            elif action == 'create':
+                gid = self.accounts.edit_group(self.group_name.get())
+            else:
+                if not gid:
+                    raise ValueError('Select a group.')
+                self.accounts.edit_group(self.group_name.get(), gid, delete=action == 'delete')
+            self.refresh_accounts(force=True)
+            if gid in self.group_names:
+                self.group_pick.set(self.group_names[gid])
+            self.refresh_groups_ui()
+            self.render_accounts()
+        except (ValueError, OSError) as error:
+            self.set_status(preparation_error(error), 'error')
 
     def build_bulk_tab(self, tab):
         tab.columnconfigure(0, weight=1)
@@ -1562,6 +1751,7 @@ class App(ctk.CTk):
                 self.accounts = Accounts(steam_root())
                 self.avatars.steam = self.accounts.root
             self.account_rows = self.accounts.sync(restore)
+            self.refresh_groups_ui()
             try:
                 active = active_session()[1]
             except Exception:
@@ -1702,7 +1892,9 @@ class App(ctk.CTk):
 
     def update_listing(self):
         query = self.search.get().strip().casefold()
-        self.shown_rows = [r for r in self.account_rows if (not self.pinned_only or r.get('pinned')) and (not query or query in ' '.join((str(r.get(k, '')) for k in ('name', 'login', 'steam_id'))).casefold())]
+        selected_group = self.group_filter.get()
+        group_id = self.group_ids.get(selected_group)
+        self.shown_rows = [r for r in self.account_rows if (not self.pinned_only or r.get('pinned')) and (selected_group == 'All groups' or r.get('group_id', '') == (group_id or '')) and (not query or query in ' '.join((str(r.get(k, '')) for k in ('name', 'login', 'steam_id'))).casefold())]
         count = len(self.shown_rows)
         caption = f'{count} / {len(self.account_rows)}'
         if caption != self.account_count.cget('text'):
@@ -1783,7 +1975,7 @@ class App(ctk.CTk):
         sid = row['steam_id']
         current = int(sid) & 4294967295 == active
         name = ' '.join(str(row.get('name') or row.get('login') or sid).split())
-        detail = (row.get('login') or sid)[:38]
+        detail = self.account_detail(row)
         state = '●  Current' if current else 'Sign-in incomplete' if row.get('result') == 'invalid' else ''
         title_label, detail_label, state_label = fx['labels']
         if title_label.cget('text') != name[:38]:
@@ -1827,7 +2019,7 @@ class App(ctk.CTk):
         title_label = ctk.CTkLabel(tile, text=name[:38], width=1, height=22, anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 15, 'bold'))
         title_label.grid_propagate(False)
         title_label.grid(row=0, column=1, sticky='sew', pady=(0, 0))
-        detail_label = ctk.CTkLabel(tile, text=(account.get('login') or sid)[:38], width=1, height=19, anchor='w', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 11))
+        detail_label = ctk.CTkLabel(tile, text=self.account_detail(account), width=1, height=19, anchor='w', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 11))
         detail_label.grid_propagate(False)
         detail_label.grid(row=1, column=1, sticky='new', pady=(1, 0))
         label = '●  Current' if current else 'Sign-in incomplete' if invalid else ''
