@@ -3,12 +3,6 @@ import ast
 from pathlib import Path
 
 TRANSLATIONS = {
-    'Восстановить вход Steam': 'Restore Steam sign-in',
-    'Steam будет закрыт. Восстановить настройки запоминания обычных аккаунтов из резервных копий Krite?': 'Steam will close. Restore remember-login settings for regular accounts from Krite backups?',
-    'Восстановлено аккаунтов: ': 'Accounts restored: ',
-    '. Откройте Steam и войдите по паролю.': '. Open Steam and sign in with your password.',
-    'Резервные значения не найдены. Войдите в Steam по паролю с включённым запоминанием аккаунта.': 'No backup values found. Sign in to Steam with your password and enable remember account.',
-
     'Текущий аккаунт': 'Current account',
     'Выполнение действия': 'Working',
     'Не удалось выполнить действие': 'Action failed',
