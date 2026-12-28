@@ -67,15 +67,20 @@ class AccountTests(unittest.TestCase):
     def test_switch_updates_flags_and_preserves_unknown_fields(self):
         with fixture() as (store, registry, launch):
             store.sync()
+            config_path=store.root/'config'/'config.vdf'
+            config_path.write_text(app.dump_vdf({'InstallConfigStore':{'Software':{'Valve':{'Steam':{'AlwaysShowUserChooser':'1'}}}}}),encoding='utf-8')
             result = store.change(B)
             doc = store.document()
             self.assertEqual(doc['unrelated'], 'preserve')
             self.assertEqual(doc['users'][A]['Custom'], 'keep')
+            self.assertEqual(doc['users'][A]['RememberPassword'], '1')
+            self.assertEqual(doc['users'][B]['RememberPassword'], '1')
+            self.assertNotIn('AllowAutoLogin',doc['users'][A])
             self.assertEqual(doc['users'][A]['AutoLogin'], '0')
             self.assertEqual(doc['users'][B]['AutoLogin'], '1')
             self.assertEqual(registry['AutoLoginUser'], ('second', 1))
             config = app.parse_vdf((store.root / 'config' / 'config.vdf').read_text())
-            self.assertEqual(app.branch(config, 'InstallConfigStore', 'Software', 'Valve', 'Steam')['AlwaysShowUserChooser'], '0')
+            self.assertEqual(app.branch(config, 'InstallConfigStore', 'Software', 'Valve', 'Steam')['AlwaysShowUserChooser'], '1')
             self.assertTrue(Path(result['backup']).is_dir())
             launch.assert_called_once()
 
@@ -168,3 +173,4 @@ class AccountTests(unittest.TestCase):
             self.assertNotIn(A, store.load()['accounts'])
             with self.assertRaises(ValueError):
                 store.toggle_pin(A)
+
