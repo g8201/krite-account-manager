@@ -1,5 +1,33 @@
 # Steam client token checker
 
+## Persistent token fix (checker revision 2)
+
+Versions 1.0.41 and 1.0.42 sent ClientLogOff after a successful check and used
+`should_remember_password=false`. Rolling back between those versions does not
+remove this behavior. The checker now sets the persistent-session flag and
+closes only its WebSocket transport. It never sends ClientLogOff, renews a token,
+or requests token revocation. Automatic local Steam shutdown and UI fixes remain.
+
+Existing verdicts without `checker_revision=2` become Unconfirmed on account
+refresh. Previous state/reason/code/time stay in `token_status_previous` for
+diagnosis. This migration does not access or rewrite saved credentials, Steam
+files, pins or groups, and never pretends an old token is valid. New server
+rejections are still shown as Invalid. A badge does not block the Sign in action.
+
+If Steam already revoked a refresh token, restoring files or clearing a badge
+cannot restore its server-side validity; sign in again to obtain a new token.
+
+Sources: [SteamKit persistent-session example](https://github.com/SteamRE/SteamKit/blob/master/Samples/000_Authentication/Program.cs),
+[node-steam-user refresh-token logon](https://github.com/DoctorMcKay/node-steam-user/blob/master/components/09-logon.js),
+and [DepotDownloader: prevent invalidation on shutdown](https://github.com/Reino-Doce/DepotDownloader/pull/5).
+The latter project reports a matching LogOff/AccessDenied failure. The user's
+specific server-side token state was not inspected and remains unverified.
+
+Regression tests assert the persistent flag, exactly one outbound CM logon and
+no logout on success, repeated use of an unchanged synthetic token, cancellation
+cleanup, status migration, and sign-in independently of cached Invalid badges.
+These synthetic tests do not establish reuse of a real Steam token.
+
 This revision replaces the former restriction scanner with validity checks for
 the saved Steam client refresh tokens already supported by Krite. It does not
 query VAC, game bans, Community bans, or matchmaking statistics.
@@ -28,8 +56,8 @@ does not detect other computers.
 4. Send `CMsgClientLogon` (EMsg 5514), putting the refresh token in field 108.
    Use a random logon instance identifier; never request to kick another session.
 5. Wait for `CMsgClientLogonResponse` (EMsg 751). Valid requires EResult 1 and a
-   matching SteamID/session in the returned envelope. Immediately send ClientLogOff
-   (706) for this checker session and close the socket.
+   matching SteamID/session in the returned envelope. Close the socket without
+   sending ClientLogOff (706), preserving the persistent refresh-token session.
 
 The checker shuts down desktop Steam before the batch. It does not write Steam config,
 renew refresh tokens, get web cookies, or change persona state. A check is an
@@ -53,7 +81,7 @@ Unconfirmed. A new import, sign-in or removal cancels the current generation so
 its late results cannot overwrite newer actions. A card click rechecks one
 account. Right-click shows reason, EResult and timestamp.
 
-Only state, reason, EResult and timestamp are stored in the existing account
+Only checker revision, state, reason, EResult and timestamp are stored in the existing account
 history. Results survive account refresh/restart. Reimport resets old status.
 The timestamp matters: a token may be revoked after a successful check.
 

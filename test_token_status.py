@@ -19,6 +19,63 @@ def answer(code, sid=A, session=99):
 
 
 class TokenChecks(unittest.TestCase):
+    def test_same_persistent_token_is_sent_unchanged_on_repeated_checks(self):
+        credential = token()
+        connections = [Mock(), Mock()]
+        for connection in connections:
+            connection.recv.return_value = answer(1)
+        with patch.object(tokens.websocket, 'create_connection', side_effect=connections):
+            checker = tokens.Checker()
+            for _ in range(2):
+                self.assertEqual(checker.logon('fixture', credential, A)['state'], 'valid')
+        for connection in connections:
+            connection.send_binary.assert_called_once()
+            kind, _, payload = next(tokens.unpack(connection.send_binary.call_args.args[0]))
+            logon = tokens.MESSAGES['Logon'].FromString(payload)
+            self.assertEqual(kind, tokens.LOGON)
+            self.assertEqual(logon.access_token, credential)
+            self.assertTrue(logon.should_remember_password)
+            connection.close.assert_called_once_with(timeout=0)
+
+    def test_legacy_verdicts_reset_once_without_touching_credentials(self):
+        with fixture() as (store, _, _):
+            store.sync()
+            state = store.load()
+            old = dict(state='invalid', reason='rejected', code=15, checked=123)
+            state['accounts'][A]['token_status'] = old
+            state['accounts'][A]['group_id'] = 'fixture-group'
+            state['accounts'][A]['pinned'] = True
+            store.save(state)
+            original_steam = store.path.read_bytes()
+            with patch.object(app, 'saved_token') as load, patch.object(app, 'unprotect') as decrypt:
+                rows = {row['steam_id']: row for row in store.sync()}
+                load.assert_not_called()
+                decrypt.assert_not_called()
+            self.assertEqual(rows[A]['token_status']['state'], 'unknown')
+            self.assertEqual(rows[A]['token_status']['reason'], 'checker_updated')
+            self.assertNotIn('checked', rows[A]['token_status'])
+            self.assertEqual(rows[A]['token_status_previous'], old)
+            self.assertEqual((rows[A]['group_id'], rows[A]['pinned']), ('fixture-group', True))
+            self.assertEqual(store.path.read_bytes(), original_steam)
+            migrated = store.state.read_bytes()
+            store.sync()
+            self.assertEqual(store.state.read_bytes(), migrated)
+            store.mark_token_status(A, tokens.from_result(121))
+            rows = {row['steam_id']: row for row in store.sync()}
+            self.assertEqual(rows[A]['token_status']['state'], 'invalid')
+
+    def test_badge_is_not_a_gate_for_saved_account_sign_in(self):
+        with fixture() as (store, _, _):
+            store.sync()
+            state = store.load()
+            state['accounts'][A].update(source='bulk', token_status=tokens.from_result(121))
+            store.save(state)
+            with patch.object(app, 'saved_token', return_value='fixture-token') as load, \
+                 patch.object(app, 'install_token', return_value={'previous_pid': 0}) as install:
+                self.assertEqual(store.change(A), {'previous_pid': 0})
+            load.assert_called_once()
+            install.assert_called_once_with('fixture-token', 'first')
+
     def test_running_client_prevents_any_connection(self):
         with patch.object(tokens.websocket, 'create_connection') as connect:
             result = tokens.Checker(can_logon=lambda: False).logon('unused', token(), A)
@@ -40,7 +97,7 @@ class TokenChecks(unittest.TestCase):
         for code in (0, 2, 3, 6, 7, 8, 10, 16, 20, 25, 48, 50, 63, 73, 84, 85, 87, 105, 118, 999):
             self.assertEqual(tokens.from_result(code)['state'], 'unknown', code)
 
-    def test_live_transport_fixture_accepts_and_logs_off_only_this_session(self):
+    def test_success_preserves_refresh_token_and_only_closes_transport(self):
         connection = Mock()
         connection.recv.return_value = answer(1)
         credential = token()
@@ -49,16 +106,15 @@ class TokenChecks(unittest.TestCase):
         self.assertEqual(result['state'], 'valid')
         self.assertEqual(connect.call_args.kwargs['redirect_limit'], 0)
         sent = connection.send_binary.call_args_list
-        self.assertEqual(len(sent), 2)
+        self.assertEqual(len(sent), 1)
         kind, header, payload = next(tokens.unpack(sent[0].args[0]))
         self.assertEqual(kind, 5514)
         self.assertEqual(header.steamid, int(A))
         logon = tokens.MESSAGES['Logon'].FromString(payload)
         self.assertEqual(logon.protocol_version, 65580)
         self.assertEqual(logon.access_token, credential)
-        self.assertFalse(logon.should_remember_password)
-        kind, header, _ = next(tokens.unpack(sent[1].args[0]))
-        self.assertEqual((kind, header.steamid, header.client_sessionid), (706, int(A), 99))
+        self.assertTrue(logon.should_remember_password)
+        self.assertNotIn(706, [next(tokens.unpack(call.args[0]))[0] for call in sent])
         connection.close.assert_called_once_with(timeout=0)
 
     def test_server_rejection_and_temporary_failures(self):

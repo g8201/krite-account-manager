@@ -23,7 +23,8 @@ DIRECTORY_URL = ('https://api.steampowered.com/ISteamDirectory/'
                  'GetCMListForConnect/v1/?cellid=0&cmtype=websockets&format=json')
 PROTOCOL_VERSION = 65580
 PROTO_MASK = 0x80000000
-LOGON, LOGON_RESPONSE, LOGOFF, LOGGED_OFF, MULTI = 5514, 751, 706, 757, 1
+LOGON, LOGON_RESPONSE, LOGGED_OFF, MULTI = 5514, 751, 757, 1
+CHECKER_REVISION = 2
 MAX_MESSAGE = 4 * 1024 * 1024
 CONNECT_TIMEOUT, LOGON_TIMEOUT = 5, 10
 INVALID_RESULTS = {5, 15, 17, 18, 26, 27, 43, 51, 77, 114, 121}
@@ -173,7 +174,7 @@ class Checker:
             if self.can_logon is not None and not self.can_logon():
                 return report('unknown', 'client_running')
             body = MESSAGES['Logon'](protocol_version=PROTOCOL_VERSION,
-                                     client_language='english', should_remember_password=False,
+                                     client_language='english', should_remember_password=True,
                                      machine_name='krite token check', supports_rate_limit_response=True,
                                      access_token=token)
             body.obfuscated_private_ip.v4 = secrets.randbits(32)
@@ -199,11 +200,8 @@ class Checker:
                     if code == 1:
                         if header.steamid != int(sid) or not header.client_sessionid:
                             return report('unknown', 'response')
-                        # End only the checker session; never request session takeover.
-                        try:
-                            connection.send_binary(packet(LOGOFF, sid=int(sid), session=header.client_sessionid))
-                        except (OSError, websocket.WebSocketException):
-                            pass
+                        # Do not send ClientLogOff: Steam can revoke a persistent
+                        # refresh token on explicit logout. Close transport only.
                     return from_result(code)
             return report('unknown', 'timeout')
         finally:
@@ -240,7 +238,7 @@ class Checker:
 
 
 def report(state, reason, code=None):
-    data = dict(state=state, reason=reason, checked=int(time.time()))
+    data = dict(state=state, reason=reason, checked=int(time.time()), checker_revision=CHECKER_REVISION)
     if code is not None:
         data['code'] = code
     return data
@@ -302,6 +300,8 @@ def badge(data, en=False):
 
 def description(data, en=False):
     reasons = {
+        'checker_updated': ('Старый результат сброшен после исправления проверки. Проверьте токен повторно.',
+                            'Old result reset after the checker fix. Check the token again.'),
         'client_running': ('Проверка остановлена: закройте Steam и повторите её.',
                            'Check stopped: close Steam and try again.'),
         'accepted': ('Steam подтвердил вход по токену.', 'Steam accepted the token logon.'),

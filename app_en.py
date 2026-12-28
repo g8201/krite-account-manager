@@ -742,6 +742,11 @@ class Accounts:
 
     def sync(self, restore=None):
         state = self.load()
+        for account in state['accounts'].values():
+            report = account.get('token_status')
+            if isinstance(report, dict) and report and (report.get('checker_revision') != token_status.CHECKER_REVISION):
+                account['token_status_previous'] = {key: report[key] for key in ('state', 'reason', 'checked', 'code') if key in report}
+                account['token_status'] = dict(state='unknown', reason='checker_updated', checker_revision=token_status.CHECKER_REVISION)
         removed = set(state['removed'])
         if restore is not None:
             removed.difference_update([restore] if isinstance(restore, str) else restore)
@@ -758,6 +763,8 @@ class Accounts:
                 continue
             previous = state['accounts'].get(sid, {})
             state['accounts'][sid] = {'steam_id': sid, 'login': fields.get('accountname', ''), 'name': fields.get('personaname') or fields.get('accountname', sid), 'timestamp': fields.get('timestamp', '0'), 'remembered': fields.get('rememberpassword') == '1', 'result': previous.get('result', ''), 'pinned': previous.get('pinned') is True, 'group_id': previous.get('group_id', ''), 'token_status': previous.get('token_status', {}), 'source': 'bulk' if fields.get('kritesource') == 'bulk' or fields.get('accountname') == 'user_' + sid else previous.get('source', '')}
+            if 'token_status_previous' in previous:
+                state['accounts'][sid]['token_status_previous'] = previous['token_status_previous']
         stale = removed.intersection(users)
         if stale:
             try:
@@ -830,7 +837,7 @@ class Accounts:
         for sid, report in reports.items():
             if sid not in data['accounts'] or sid in data['removed']:
                 continue
-            safe = {key: report[key] for key in ('state', 'reason', 'checked', 'code') if key in report}
+            safe = {key: report[key] for key in ('state', 'reason', 'checked', 'code', 'checker_revision') if key in report}
             data['accounts'][sid]['token_status'] = safe
             if safe.get('state') == 'valid' and data['accounts'][sid].get('result') == 'invalid':
                 data['accounts'][sid]['result'] = ''
