@@ -910,7 +910,7 @@ class Accounts:
             for user in users.values():
                 if not isinstance(user, dict):
                     raise ValueError('Повреждена запись пользователя Steam.')
-                for field in ('MostRecent', 'AutoLogin', 'AllowAutoLogin', 'RememberPassword'):
+                for field in ('MostRecent', 'AutoLogin'):
                     for old in list(user):
                         if old.casefold() == field.casefold():
                             del user[old]
@@ -920,7 +920,7 @@ class Accounts:
         config_path = self.root / 'config' / 'config.vdf'
         if not remove:
             config_doc = parse_vdf(config_path.read_text(encoding='utf-8-sig')) if config_path.exists() else {}
-            disable_chooser(config_doc)
+            # Ordinary password accounts keep their existing chooser preference.
         paths = (self.path, self.state) if remove else (self.path, self.state, config_path)
         vault_path = token_vault_path()
         vault = None
@@ -1474,9 +1474,11 @@ class App(ctk.CTk):
         self.bind('<Configure>', self.on_resize, add='+')
         self.account_list._parent_canvas.bind('<Map>', self.on_map, add='+')
         self.refresh_accounts()
+        self.auto_restore_steam_preferences()
         self.accounts_refresh_job = self.after(4000, self.refresh_loop)
         self.animate()
         self.poll()
+        self.after(700,self.auto_restore_steam_preferences)
         self.reveal_job=self.after(16,self.reveal_workspace)
         self.gc_job = self.after(2000, self.collect_ui_cycles)
         if sys.platform == 'win32':
@@ -1843,6 +1845,25 @@ class App(ctk.CTk):
             self.next_request = None
             self.launch_operation(sid, remove=remove)
 
+    def auto_restore_steam_preferences(self):
+        if sys.platform!='win32' or self.busy or self.accounts is None or self.opening_sid is not None:
+            return
+        if getattr(self,'preferences_done',False) or getattr(self,'preferences_running',False):
+            return
+        self.preferences_running=True
+        self.busy=True
+        def worker():
+            try:
+                from steam_preferences import migrate_manual_preferences
+                def closed():
+                    pid=active_session()[0]
+                    return not (pid and process_is_steam(pid)) and not steam_is_running()
+                count=migrate_manual_preferences(self.accounts,parse_vdf,dump_vdf,atomic_write,closed)
+                self.messages.put(('preferences_repaired',0,(count,None)))
+            except Exception as error:
+                self.messages.put(('preferences_repaired',0,(None,type(error).__name__)))
+        threading.Thread(target=worker,daemon=True).start()
+
     def update_action(self):
         if self.update_ready is not None:
             self.install_update()
@@ -2007,6 +2028,7 @@ class App(ctk.CTk):
             self.accounts_refresh_job = self.after(500, self.refresh_loop)
             return
         self.refresh_accounts()
+        self.auto_restore_steam_preferences()
         self.accounts_refresh_job = self.after(4000, self.refresh_loop)
 
     def refresh_accounts(self, force=False, restore=None, reload_avatars=False):
@@ -2574,6 +2596,15 @@ class App(ctk.CTk):
         try:
             while time.perf_counter()<deadline:
                 stage, identifier, payload = self.messages.get_nowait()
+                if stage == 'preferences_repaired':
+                    self.busy=False
+                    self.preferences_running=False
+                    count,error=payload
+                    self.preferences_done=count is not None and error is None
+                    self.preference_recovery_error=error
+                    if count:
+                        self.refresh_accounts()
+                    continue
                 if stage == 'ban':
                     generation, data, index, count = payload
                     if self.ban_results.get(identifier, {}).get('generation') != generation:
