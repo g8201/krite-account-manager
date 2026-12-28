@@ -10,6 +10,15 @@ import tkinter.font as tkfont
 import customtkinter as ctk
 
 
+def row_layout(width, scale):
+    """Shared draw/hit geometry; all controls use the same row center."""
+    delete = width - 46 * scale
+    pin = delete - 38 * scale
+    enter = pin - 94 * scale
+    return dict(select=22 * scale, avatar=44 * scale, text=100 * scale,
+                token=enter - 128 * scale, enter=enter, pin=pin, delete=delete)
+
+
 class AccountCanvas(ctk.CTkFrame):
     def __init__(self, parent, app, **ignored):
         super().__init__(parent, fg_color=app.BG, corner_radius=0)
@@ -125,7 +134,7 @@ class AccountCanvas(ctk.CTkFrame):
         c=self.canvas
         tag='row'+str(len(self.slots))
         s={'tag':tag,'sid':None,'y':0,'model':None,'photo':None,'hover':False}
-        for key in ('card','avatar_bg','enter_bg','pin_bg','delete_bg','token_bg','state_bg'):
+        for key in ('card','avatar_bg','enter_bg','pin_bg','delete_bg','token_bg','state_bg','select_bg'):
             s[key]=c.create_polygon(0,0,0,0,0,0,smooth=True,splinesteps=10,fill=self.app.CARD,outline='',tags=tag)
         s['image']=c.create_image(0,0,anchor='nw',tags=tag)
         for key in ('initial','title','detail','enter','delete','token','state','select'):
@@ -224,23 +233,27 @@ class AccountCanvas(ctk.CTkFrame):
         border=a.ACCENT if selected else a.GLOW if hover else a.ACCENT if active else '#665082' if row.get('pinned') else a.EDGE
         bg=a.CARD_HOVER if hover else a.ACTIVE_CARD if active else a.CARD
         self.rounded(s['card'],x,y,w,height,12*scale,fill=bg,outline=border,width=max(1,scale))
-        c.coords(s['select'],12*scale,y+35*scale)
-        c.itemconfigure(s['select'],text='☑' if selected else '☐',fill=a.ACCENT if selected else a.MUTED,font=self.fonts['symbol'])
-        self.rounded(s['avatar_bg'],28*scale,y+14*scale,42*scale,42*scale,10*scale,fill=a.avatar_color(sid))
-        c.coords(s['image'],28*scale,y+14*scale)
+        layout=row_layout(width,scale)
+        center=y+35*scale
+        self.rounded(s['select_bg'],layout['select']-8*scale,center-8*scale,16*scale,16*scale,4*scale,
+                     fill=a.ACCENT if selected else bg,outline=a.ACCENT if selected else a.MUTED,width=max(1,scale))
+        c.coords(s['select'],layout['select'],center)
+        c.itemconfigure(s['select'],text='✓' if selected else '',fill=a.TEXT,font=self.fonts['button'])
+        self.rounded(s['avatar_bg'],layout['avatar'],y+14*scale,42*scale,42*scale,10*scale,fill=a.avatar_color(sid))
+        c.coords(s['image'],layout['avatar'],y+14*scale)
         s['photo']=picture.create_scaled_photo_image(scale,'dark') if picture else None
         c.itemconfigure(s['image'],image=s['photo'] or '')
-        c.coords(s['initial'],49*scale,y+35*scale)
+        c.coords(s['initial'],layout['avatar']+21*scale,center)
         c.itemconfigure(s['initial'],text='' if picture else name[:1].upper(),fill=a.TEXT,font=self.fonts['initial'])
         # Fixed controls, remaining width is measured before shortening the name.
-        action=width-176*scale; tokenx=action-124*scale
+        action=layout['enter']; tokenx=layout['token']
         for key,text,yy,font,ink in [('title',name,y+25*scale,'title',a.TEXT),('detail',detail,y+46*scale,'detail',a.MUTED)]:
-            c.coords(s[key],83*scale,yy)
-            c.itemconfigure(s[key],text=self.clipped(text,max(10,tokenx-94*scale),self.fonts[font]),font=self.fonts[font],fill=ink)
+            c.coords(s[key],layout['text'],yy)
+            c.itemconfigure(s[key],text=self.clipped(text,max(10,tokenx-layout['text']-12*scale),self.fonts[font]),font=self.fonts[font],fill=ink)
         english=a.LANGUAGE_UI=='en'
-        for key,left,bw,label,ink,fill in [('enter',action,78,'Sign in' if english else 'Войти','#eee2ff','#49375f'),
-                   ('pin',action+84*scale,30,'◆' if row.get('pinned') else '◇','#d9c2ff','#403050' if row.get('pinned') else bg),
-                   ('delete',action+120*scale,30,'×','#c2afcf',bg)]:
+        for key,left,bw,label,ink,fill in [('enter',action,84,'Sign in' if english else 'Войти','#eee2ff','#49375f'),
+                   ('pin',layout['pin'],30,'◆' if row.get('pinned') else '◇','#d9c2ff','#403050' if row.get('pinned') else bg),
+                   ('delete',layout['delete'],30,'×','#c2afcf',bg)]:
             self.rounded(s[key+'_bg'],left,y+18*scale,bw*scale,34*scale,8*scale,fill=fill)
             c.coords(s[key],left+bw*scale/2,y+35*scale)
             if key=='pin':
@@ -249,12 +262,12 @@ class AccountCanvas(ctk.CTkFrame):
             else:
                 c.itemconfigure(s[key],text=label,fill=ink,font=self.fonts['button' if key=='enter' else 'symbol'])
         state=('●  Active' if english else '●  Сейчас') if active else ('Invalid' if english else 'Невалид') if row.get('result')=='invalid' else ''
-        by=y+(44 if state else 35)*scale
-        self.rounded(s['token_bg'],tokenx,by-10*scale,112*scale,22*scale,7*scale,fill=badge[1])
-        c.coords(s['token'],tokenx+56*scale,by+scale)
+        by=y+(48 if state else 35)*scale
+        self.rounded(s['token_bg'],tokenx,by-11*scale,112*scale,22*scale,7*scale,fill=badge[1])
+        c.coords(s['token'],tokenx+56*scale,by)
         c.itemconfigure(s['token'],text=badge[0],fill=badge[2],font=self.fonts['button'])
-        self.rounded(s['state_bg'],tokenx,y+10*scale,112*scale,22*scale,7*scale,fill='#193b38' if active else '#492534')
-        c.coords(s['state'],tokenx+56*scale,y+21*scale)
+        self.rounded(s['state_bg'],tokenx,y+11*scale,112*scale,22*scale,7*scale,fill='#193b38' if active else '#492534')
+        c.coords(s['state'],tokenx+56*scale,y+22*scale)
         c.itemconfigure(s['state'],text=state,fill='#a9e6cb' if active else '#f2b5c7',font=self.fonts['button'],state='normal' if state else 'hidden')
         c.itemconfigure(s['state_bg'],state='normal' if state else 'hidden')
         s.update(model=model,y=y)
@@ -268,8 +281,8 @@ class AccountCanvas(ctk.CTkFrame):
         slot=next((s for s in self.visible.values() if s['y']<=y<=s['y']+70*scale),None)
         if slot is None: return None
         sid=slot['sid']; x=event.x; w=self.canvas.winfo_width()
-        action=w-176*scale
-        op='delete' if action+120*scale<=x<action+150*scale else 'pin' if action+84*scale<=x<action+114*scale else 'enter' if action<=x<action+78*scale else 'token' if action-124*scale<=x<action-12*scale else 'row'
+        layout=row_layout(w,scale)
+        op='delete' if layout['delete']<=x<layout['delete']+30*scale else 'pin' if layout['pin']<=x<layout['pin']+30*scale else 'enter' if layout['enter']<=x<layout['enter']+84*scale else 'token' if layout['token']<=x<layout['token']+112*scale else 'row'
         return sid,op
 
     def motion(self,event):

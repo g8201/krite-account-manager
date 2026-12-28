@@ -115,7 +115,7 @@ class BulkDeleteUI(unittest.TestCase):
                 ui.account_list.invoke(C, 'row')
                 ui.account_list.paint()
                 self.assertEqual(ui.selected_sids, {A, C})
-                self.assertEqual(ui.account_list.canvas.itemcget(ui.account_list.visible[A]['select'], 'text'), '☑')
+                self.assertEqual(ui.account_list.canvas.itemcget(ui.account_list.visible[A]['select'], 'text'), '✓')
                 ui.search.insert(0, B)
                 ui.render_accounts()
                 self.assertEqual(ui.selected_sids, {A, C})
