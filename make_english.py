@@ -3,6 +3,13 @@ import ast
 from pathlib import Path
 
 TRANSLATIONS = {
+    'Удалить аккаунтов: ': 'Delete accounts: ',
+    'Steam закроется. Выбранные аккаунты и их токены\nбудут удалены из Krite. Игры и сохранения останутся.': 'Steam will close. Selected accounts and their tokens\nwill be removed from Krite. Games and saves will remain.',
+    'Удалить выбранные': 'Delete selected',
+    'Удалить выбранные (': 'Delete selected (',
+    'Удалить все': 'Delete all',
+    'Удаляю аккаунты…': 'Deleting accounts…',
+    'Удалено аккаунтов: ': 'Accounts deleted: ',
     'Закрываю Steam перед проверкой на валид…': 'Closing Steam before checking validity…',
     'Для проверки токенов закройте Steam. Проверка выполняет отдельный вход.': 'Close Steam before checking tokens. The check performs a separate logon.',
     'Стоп: ': 'Stop: ',

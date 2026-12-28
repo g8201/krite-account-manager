@@ -36,6 +36,27 @@ Protocol sources, result mapping and verification limits: [TOKEN_CHECK.md](TOKEN
 
 ## Install / Установка
 
+### Массовое удаление / Bulk deletion
+
+Отмечайте аккаунты флажками слева в карточках (или нажатием на свободную часть
+карточки). **Удалить выбранные** удаляет отмеченные аккаунты, включая скрытые
+текущим поиском/фильтром. Выбор сохраняется при прокрутке и смене фильтра.
+**Удалить все** удаляет весь список, независимо от поиска и группы. Обе кнопки
+требуют одного подтверждения с количеством аккаунтов. Steam закрывается один
+раз для всего пакета. Записи удаляются из Krite, списка Steam и хранилища
+токенов Krite; игры и сохранения не удаляются. Создаётся резервная копия;
+при ошибке записи откатывается весь пакет. Имена групп сохраняются.
+
+Select accounts with the left checkbox or empty card area. **Delete selected**
+includes selected accounts hidden by the current filter; **Delete all** targets
+the entire list. Both show one confirmation and close Steam once. The batch
+updates account history, Steam's list and Krite's token vault together, with
+backup and rollback on write failure. Games, saves and group definitions remain.
+
+Validation: all 126 Windows tests passed, including subset/all deletion,
+rollback, preservation of other accounts and saves, cancellation of confirmation,
+and native Russian/English selection and deletion controls.
+
 Download `krite-account-manager-setup.exe` from [Releases](https://github.com/g8201/krite-account-manager/releases). Choose English or Russian in the installer; the Start menu shortcut launches the corresponding application. The installed folder contains both `krite-account-manager.exe` (Russian) and `krite-account-manager-en.exe` (English).
 
 Скачайте установщик из раздела Releases. Выберите русский или английский язык: ярлык запустит соответствующую версию программы. В папке установки доступны обе языковые версии.

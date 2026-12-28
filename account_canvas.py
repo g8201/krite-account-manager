@@ -128,7 +128,7 @@ class AccountCanvas(ctk.CTkFrame):
         for key in ('card','avatar_bg','enter_bg','pin_bg','delete_bg','token_bg','state_bg'):
             s[key]=c.create_polygon(0,0,0,0,0,0,smooth=True,splinesteps=10,fill=self.app.CARD,outline='',tags=tag)
         s['image']=c.create_image(0,0,anchor='nw',tags=tag)
-        for key in ('initial','title','detail','enter','delete','token','state'):
+        for key in ('initial','title','detail','enter','delete','token','state','select'):
             s[key]=c.create_text(0,0,text='',anchor='w' if key in ('title','detail') else 'center',tags=tag)
         s['pin']=c.create_image(0,0,tags=tag)
         self.slots.append(s)
@@ -209,10 +209,11 @@ class AccountCanvas(ctk.CTkFrame):
         s['picture']=picture
         active=(int(sid)&0xffffffff)==(a.account_signature[1] if a.account_signature else 0)
         hover=sid==self.hover
+        selected=sid in a.selected_sids
         badge=a.token_badge(sid)
         name=' '.join(str(row.get('name') or row.get('login') or sid).split())
         detail=a.account_detail(row)
-        model=(sid,name,detail,row.get('pinned'),row.get('result'),picture,active,hover,badge,geometry)
+        model=(sid,name,detail,row.get('pinned'),row.get('result'),picture,active,hover,badge,geometry,selected)
         if s['model']==model:
             delta=y-s['y']
             if delta: c.move(s['tag'],0,delta)
@@ -220,20 +221,22 @@ class AccountCanvas(ctk.CTkFrame):
             return
         c.itemconfigure(s['tag'],state='normal')
         x=2*scale; w=width-5*scale; height=70*scale
-        border=a.GLOW if hover else a.ACCENT if active else '#665082' if row.get('pinned') else a.EDGE
+        border=a.ACCENT if selected else a.GLOW if hover else a.ACCENT if active else '#665082' if row.get('pinned') else a.EDGE
         bg=a.CARD_HOVER if hover else a.ACTIVE_CARD if active else a.CARD
         self.rounded(s['card'],x,y,w,height,12*scale,fill=bg,outline=border,width=max(1,scale))
-        self.rounded(s['avatar_bg'],14*scale,y+14*scale,42*scale,42*scale,10*scale,fill=a.avatar_color(sid))
-        c.coords(s['image'],14*scale,y+14*scale)
+        c.coords(s['select'],12*scale,y+35*scale)
+        c.itemconfigure(s['select'],text='☑' if selected else '☐',fill=a.ACCENT if selected else a.MUTED,font=self.fonts['symbol'])
+        self.rounded(s['avatar_bg'],28*scale,y+14*scale,42*scale,42*scale,10*scale,fill=a.avatar_color(sid))
+        c.coords(s['image'],28*scale,y+14*scale)
         s['photo']=picture.create_scaled_photo_image(scale,'dark') if picture else None
         c.itemconfigure(s['image'],image=s['photo'] or '')
-        c.coords(s['initial'],35*scale,y+35*scale)
+        c.coords(s['initial'],49*scale,y+35*scale)
         c.itemconfigure(s['initial'],text='' if picture else name[:1].upper(),fill=a.TEXT,font=self.fonts['initial'])
         # Fixed controls, remaining width is measured before shortening the name.
         action=width-176*scale; tokenx=action-124*scale
         for key,text,yy,font,ink in [('title',name,y+25*scale,'title',a.TEXT),('detail',detail,y+46*scale,'detail',a.MUTED)]:
-            c.coords(s[key],69*scale,yy)
-            c.itemconfigure(s[key],text=self.clipped(text,max(10,tokenx-80*scale),self.fonts[font]),font=self.fonts[font],fill=ink)
+            c.coords(s[key],83*scale,yy)
+            c.itemconfigure(s[key],text=self.clipped(text,max(10,tokenx-94*scale),self.fonts[font]),font=self.fonts[font],fill=ink)
         english=a.LANGUAGE_UI=='en'
         for key,left,bw,label,ink,fill in [('enter',action,78,'Sign in' if english else 'Войти','#eee2ff','#49375f'),
                    ('pin',action+84*scale,30,'◆' if row.get('pinned') else '◇','#d9c2ff','#403050' if row.get('pinned') else bg),
@@ -300,6 +303,7 @@ class AccountCanvas(ctk.CTkFrame):
         elif op=='delete': self.app.account_action(sid,True)
         elif op=='pin': self.app.toggle_pin(sid)
         elif op=='token': self.app.check_tokens((sid,))
+        elif op=='row': self.app.toggle_account_selection(sid)
 
     def focus_row(self,delta):
         if not self.rows: return

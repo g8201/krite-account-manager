@@ -1017,6 +1017,78 @@ class Accounts:
         return {'backup': str(backup), 'steam_id': sid, 'previous_pid': previous_pid, 'warning': warning,
                 'client': None if remove else client}
 
+    def remove_many(self, ids):
+        """Remove one confirmed snapshot in one transaction and one Steam shutdown."""
+        if isinstance(ids, str):
+            raise ValueError('Неверный SteamID.')
+        ids = set(ids)
+        if not ids:
+            return {'removed': 0}
+        if not all(isinstance(sid, str) and re.fullmatch(r'7656119\d{10}', sid) for sid in ids):
+            raise ValueError('Неверный SteamID.')
+        state, doc = self.load(), self.document()
+        if ids - (set(state['accounts']) | set(branch(doc, 'users'))):
+            raise ValueError('Аккаунт не найден. Обновите список.')
+        close_steam(self.root / 'steam.exe')
+        # Steam may flush its account list during shutdown.
+        state, doc = self.load(), self.document()
+        users = branch(doc, 'users')
+        logins = set()
+        for sid in ids:
+            raw = users.get(sid, state['accounts'].get(sid, {}))
+            if isinstance(raw, dict):
+                logins.update(v for k, v in raw.items() if k.casefold() in ('accountname', 'login') and isinstance(v, str))
+            state['accounts'].pop(sid, None)
+        state['removed'] = sorted(set(state['removed']) | ids)
+        for sid in state['removed']:
+            users.pop(sid, None)
+        vault_path = token_vault_path()
+        documents = {self.path: dump_vdf(doc).encode('utf-8'),
+                     self.state: json.dumps(state, ensure_ascii=False, indent=2).encode('utf-8')}
+        if vault_path.exists():
+            vault = parse_vdf(vault_path.read_text(encoding='utf-8-sig'))
+            for sid in ids:
+                branch(vault, 'tokens').pop(sid, None)
+            documents[vault_path] = dump_vdf(vault).encode('utf-8')
+        originals = {p: p.read_bytes() if p.exists() else None for p in documents}
+        backup = Path(os.environ['LOCALAPPDATA']) / 'SteamTokenClient' / 'Backups' / (str(time.time_ns()) + '-' + uuid.uuid4().hex)
+        backup.mkdir(parents=True)
+        for index, (path, raw) in enumerate(originals.items()):
+            if raw is not None:
+                (backup / f'{index}-{path.name}').write_bytes(raw)
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Valve\Steam', 0, winreg.KEY_READ | winreg.KEY_WRITE) as key:
+            registry = {}
+            for name in ('AutoLoginUser', 'RememberPassword'):
+                try:
+                    registry[name] = winreg.QueryValueEx(key, name)
+                except FileNotFoundError:
+                    registry[name] = None
+            (backup / 'restore.json').write_text(json.dumps({'files': [str(p) for p in originals],
+                'existed': [raw is not None for raw in originals.values()], 'registry': registry}, indent=2), encoding='utf-8')
+            try:
+                for path, raw in documents.items():
+                    atomic_write(path, raw)
+                if registry['AutoLoginUser'] is not None and registry['AutoLoginUser'][0] in logins:
+                    winreg.SetValueEx(key, 'AutoLoginUser', 0, winreg.REG_SZ, '')
+                    winreg.SetValueEx(key, 'RememberPassword', 0, winreg.REG_DWORD, 0)
+            except Exception:
+                for path, raw in originals.items():
+                    if raw is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        atomic_write(path, raw)
+                for name, value in registry.items():
+                    if value is None:
+                        try:
+                            winreg.DeleteValue(key, name)
+                        except FileNotFoundError:
+                            pass
+                    else:
+                        winreg.SetValueEx(key, name, 0, value[1], value[0])
+                raise
+        return {'removed': len(ids), 'backup': str(backup)}
+
 
 def discord_activity(client_id, image_key='krite_icon', pid=None):
     if not re.fullmatch(r'\d{15,22}', str(client_id)):
@@ -1184,7 +1256,7 @@ class DiscordPresence:
 
 
 class DeleteDialog(tk.Toplevel):
-    def __init__(self, owner):
+    def __init__(self, owner, count=None):
         super().__init__(owner, bg='#010203')
         self.withdraw()
         self.result = False
@@ -1200,9 +1272,9 @@ class DeleteDialog(tk.Toplevel):
         ctk.CTkLabel(card, text='×', width=40, height=40, corner_radius=20,
                      fg_color='#402436', text_color='#ff96af',
                      font=ctk.CTkFont(owner.display_font, 27)).pack(pady=(22, 8))
-        ctk.CTkLabel(card, text='Удалить аккаунт?', text_color=owner.TEXT,
+        ctk.CTkLabel(card, text='Удалить аккаунт?' if count is None else f'Удалить аккаунтов: {count}?', text_color=owner.TEXT,
                      font=ctk.CTkFont(owner.display_font, 21, 'bold')).pack()
-        ctk.CTkLabel(card, text='Steam закроется. Аккаунт исчезнет из списков\nKrite и Steam на этом компьютере.',
+        ctk.CTkLabel(card, text='Steam закроется. Аккаунт исчезнет из списков\nKrite и Steam на этом компьютере.' if count is None else 'Steam закроется. Выбранные аккаунты и их токены\nбудут удалены из Krite. Игры и сохранения останутся.',
                      text_color='#beb6d5', justify='center', font=ctk.CTkFont(owner.display_font, 14)).pack(padx=30, pady=(6, 20))
         actions = ctk.CTkFrame(card, fg_color='transparent')
         actions.pack(padx=26, pady=(0, 24))
@@ -1305,6 +1377,7 @@ class App(ctk.CTk):
         self.active_sid=None
         self.session_picture_key=None
         self.account_rows = []
+        self.selected_sids = set()
         self.account_signature = None
         self.token_results = {}
         self.token_buttons = {}
@@ -1459,7 +1532,15 @@ class App(ctk.CTk):
         self.token_check = ctk.CTkButton(section,text='Проверить на валид',image=glyph('shield','#97e9d4'),
                       width=154,height=31,corner_radius=9,fg_color='#233d3e',
                       hover_color='#335657',text_color='#b9f3e6',command=self.check_tokens)
-        self.token_check.grid(row=0,column=1,sticky='e')
+        self.delete_selected_button = ctk.CTkButton(section, text='Удалить выбранные', width=152,
+            height=31, corner_radius=9, fg_color='#592c41', hover_color='#7a3b54',
+            state='disabled', command=self.delete_selected_accounts)
+        self.delete_selected_button.grid(row=0,column=1,padx=(6,6))
+        self.delete_all_button = ctk.CTkButton(section, text='Удалить все', width=104,
+            height=31, corner_radius=9, fg_color='#592c41', hover_color='#7a3b54',
+            command=lambda: self.delete_selected_accounts(all_accounts=True))
+        self.delete_all_button.grid(row=0,column=2,padx=(0,6))
+        self.token_check.grid(row=0,column=3,sticky='e')
         self.account_list = AccountCanvas(accounts_tab,self,fg_color='transparent',corner_radius=0,
                       scrollbar_button_color='#40394f',scrollbar_button_hover_color='#956fe4')
         self.account_list.grid(row=3,column=0,sticky='nsew',pady=(0,1))
@@ -2076,6 +2157,8 @@ class App(ctk.CTk):
                 self.accounts = Accounts(steam_root())
                 self.avatars.steam = self.accounts.root
             self.account_rows = self.accounts.sync(restore)
+            self.selected_sids.intersection_update(row['steam_id'] for row in self.account_rows)
+            self.update_selection_button()
             self.refresh_groups_ui()
             self.refresh_metrics()
             try:
@@ -2293,6 +2376,48 @@ class App(ctk.CTk):
             self.set_status('Следующий аккаунт выбран · завершаю текущую подготовку', 'progress')
             return
         self.launch_operation(sid=sid, remove=remove)
+
+    def update_selection_button(self):
+        self.delete_selected_button.configure(state='normal' if self.selected_sids else 'disabled',
+            text=f'Удалить выбранные ({len(self.selected_sids)})' if self.selected_sids else 'Удалить выбранные')
+
+    def toggle_account_selection(self, sid):
+        if self.busy:
+            return
+        if sid in self.selected_sids:
+            self.selected_sids.remove(sid)
+        else:
+            self.selected_sids.add(sid)
+        self.update_selection_button()
+        self.account_list.invalidate(sid)
+
+    def delete_selected_accounts(self, all_accounts=False):
+        if self.busy or self.accounts is None:
+            return
+        ids = tuple(row['steam_id'] for row in self.account_rows
+                    if all_accounts or row['steam_id'] in self.selected_sids)
+        if not ids:
+            return
+        dialog = DeleteDialog(self, count=len(ids))
+        self.wait_window(dialog)
+        if not dialog.result or self.busy:
+            return
+        self.stop_token_check()
+        self.validation_cancel.set()
+        self.ticket += 1
+        ticket = self.ticket
+        self.busy = True
+        self.next_request = None
+        self.opening_sid = None
+        self.enter.configure(state='disabled')
+        self.set_status('Удаляю аккаунты…', 'progress')
+        def worker():
+            try:
+                report = self.accounts.remove_many(ids)
+                self.messages.put(('accounts_deleted', ticket, (ids, report['removed'], None)))
+            except Exception as error:
+                self.messages.put(('accounts_deleted', ticket, (ids, 0, preparation_error(error))))
+        threading.Thread(target=worker, daemon=False).start()
 
     def confirm_delete(self):
         dialog = DeleteDialog(self)
@@ -2800,6 +2925,22 @@ class App(ctk.CTk):
                                         'error' if error else 'success')
                     continue
                 if identifier != self.ticket:
+                    continue
+                if stage == 'accounts_deleted':
+                    ids, count, error = payload
+                    self.release_preparation()
+                    if not error:
+                        self.selected_sids.difference_update(ids)
+                        for sid in ids:
+                            self.token_results.pop(sid, None)
+                        self.set_status(f'Удалено аккаунтов: {count}', 'success')
+                    else:
+                        self.set_status(error, 'error')
+                    self.refresh_accounts(force=True)
+                    if self.next_request is not None:
+                        sid, remove = self.next_request
+                        self.next_request = None
+                        self.launch_operation(sid, remove=remove)
                     continue
                 if stage == 'bulk_progress':
                     done, total = payload
