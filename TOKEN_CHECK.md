@@ -12,6 +12,13 @@ and badge behavior change; token status uses the same canvas positions.
 
 ## Operation
 
+Krite closes the local desktop Steam client on a background worker before
+checking tokens and waits for shutdown. No tokens are sent if shutdown fails.
+It checks again before each token logon and stops if Steam starts during the
+batch or process state is unavailable. Steam stays closed after the batch.
+A CM logon can affect another session of the same account; this local guard
+does not detect other computers.
+
 1. Load the selected account's saved credential through the existing Windows
    DPAPI vault/legacy ConnectCache reader. No credential is sent to a third party.
 2. Check JWT format, issuer, client audience, expiry and matching SteamID locally.
@@ -24,7 +31,7 @@ and badge behavior change; token status uses the same canvas positions.
    matching SteamID/session in the returned envelope. Immediately send ClientLogOff
    (706) for this checker session and close the socket.
 
-The checker does not launch/close the desktop Steam client, write Steam config,
+The checker shuts down desktop Steam before the batch. It does not write Steam config,
 renew refresh tokens, get web cookies, or change persona state. A check is an
 actual short authentication attempt and can appear in Steam session history.
 

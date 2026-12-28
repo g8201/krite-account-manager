@@ -19,6 +19,20 @@ def answer(code, sid=A, session=99):
 
 
 class TokenChecks(unittest.TestCase):
+    def test_running_client_prevents_any_connection(self):
+        with patch.object(tokens.websocket, 'create_connection') as connect:
+            result = tokens.Checker(can_logon=lambda: False).logon('unused', token(), A)
+        self.assertEqual(result['reason'], 'client_running')
+        connect.assert_not_called()
+
+    def test_client_starting_during_connect_prevents_credential_send(self):
+        connection = Mock()
+        with patch.object(tokens.websocket, 'create_connection', return_value=connection):
+            result = tokens.Checker(can_logon=Mock(side_effect=[True, False])).logon('unused', token(), A)
+        self.assertEqual(result['state'], 'unknown')
+        connection.send_binary.assert_not_called()
+        connection.close.assert_called_once()
+
     def test_result_classification(self):
         self.assertEqual(tokens.from_result(1)['state'], 'valid')
         for code in (5, 15, 17, 18, 26, 27, 43, 51, 77, 114, 121):

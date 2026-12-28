@@ -1234,6 +1234,7 @@ class App(ctk.CTk):
         self.token_busy = False
         self.token_generation = 0
         self.token_cancel = threading.Event()
+        self.token_preparing = None
         self.pinned_only = False
         self.pin_motion = None
         self.row_motion = {}
@@ -1346,7 +1347,7 @@ class App(ctk.CTk):
         section.columnconfigure(0, weight=1)
         self.account_count = ctk.CTkLabel(section, text='0 / 0', anchor='w', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 11))
         self.account_count.grid(row=0, column=0, sticky='w', padx=(4, 0))
-        self.token_check = ctk.CTkButton(section, text='Check tokens', image=glyph('shield', '#97e9d4'), width=154, height=31, corner_radius=9, fg_color='#233d3e', hover_color='#335657', text_color='#b9f3e6', command=self.check_tokens)
+        self.token_check = ctk.CTkButton(section, text='Check validity', image=glyph('shield', '#97e9d4'), width=154, height=31, corner_radius=9, fg_color='#233d3e', hover_color='#335657', text_color='#b9f3e6', command=self.check_tokens)
         self.token_check.grid(row=0, column=1, sticky='e')
         self.account_list = AccountCanvas(accounts_tab, self, fg_color='transparent', corner_radius=0, scrollbar_button_color='#40394f', scrollbar_button_hover_color='#956fe4')
         self.account_list.grid(row=3, column=0, sticky='nsew', pady=(0, 1))
@@ -1982,7 +1983,14 @@ class App(ctk.CTk):
         for sid, data in self.token_results.items():
             if data.pop('checking', False):
                 self.draw_token_status(sid)
-        self.token_check.configure(text='Check tokens', state='normal')
+        self.token_check.configure(text='Check validity', state='normal')
+
+    @staticmethod
+    def token_check_allowed():
+        try:
+            return not steam_is_running()
+        except Exception:
+            return False
 
     def check_tokens(self, ids=None):
         if self.token_busy:
@@ -1998,6 +2006,10 @@ class App(ctk.CTk):
         cancel = self.token_cancel
         self.token_generation += 1
         generation = self.token_generation
+        self.token_preparing = generation
+        self.busy = True
+        self.enter.configure(state='disabled')
+        self.set_status('Closing Steam before checking validity…', 'progress')
         self.token_check.configure(text=f'Stop: 0 / {len(rows)}')
         for row in rows:
             sid = row['steam_id']
@@ -2008,8 +2020,20 @@ class App(ctk.CTk):
         def worker():
             issue = 'response'
             try:
+                try:
+                    if not cancel.is_set():
+                        close_steam(root / 'steam.exe')
+                    if not cancel.is_set() and (not self.token_check_allowed()):
+                        raise ValueError('Could not close Steam. Check permissions and retry.')
+                except Exception as error:
+                    issue = 'client_running'
+                    self.messages.put(('token_client_closed', generation, preparation_error(error)))
+                    return
+                self.messages.put(('token_client_closed', generation, None))
+                if cancel.is_set():
+                    return
                 loader = lambda row: saved_token(root, row['steam_id'], row.get('login', ''), validate=False)
-                for index, (sid, data) in enumerate(token_status.scan(rows, loader, claims, cancel), 1):
+                for index, (sid, data) in enumerate(token_status.scan(rows, loader, claims, cancel, can_logon=self.token_check_allowed), 1):
                     issue = data.get('reason', 'response')
                     self.messages.put(('token_status', sid, (generation, data, index, len(rows))))
             except Exception:
@@ -2502,6 +2526,21 @@ class App(ctk.CTk):
                     if count:
                         self.refresh_accounts()
                     continue
+                if stage == 'token_client_closed':
+                    if self.token_preparing != identifier:
+                        continue
+                    self.token_preparing = None
+                    self.release_preparation()
+                    if self.next_request is not None:
+                        sid, remove = self.next_request
+                        self.next_request = None
+                        self.launch_operation(sid, remove=remove)
+                        continue
+                    if identifier != self.token_generation:
+                        continue
+                    if payload:
+                        self.set_status(payload, 'error')
+                    continue
                 if stage == 'token_status':
                     generation, data, index, count = payload
                     if generation != self.token_generation or self.token_cancel.is_set():
@@ -2519,12 +2558,12 @@ class App(ctk.CTk):
                     self.token_busy = False
                     for sid, data in tuple(self.token_results.items()):
                         if data.get('checking'):
-                            reason = payload if payload in ('rate_limit', 'connection', 'timeout', 'response') else 'cancelled'
+                            reason = payload if payload in ('rate_limit', 'connection', 'timeout', 'response', 'client_running') else 'cancelled'
                             data = token_status.report('unknown', reason)
                             self.token_results[sid] = data
                             token_reports[sid] = data
                             self.draw_token_status(sid)
-                    self.token_check.configure(text='Check tokens', state='normal')
+                    self.token_check.configure(text='Check validity', state='normal')
                     token_refresh = True
                     continue
                 if stage in ('avatar', 'disk'):

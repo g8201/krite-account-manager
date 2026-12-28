@@ -188,6 +188,7 @@ class AccountCanvas(ctk.CTkFrame):
         for s in self.slots:
             if s['sid'] not in needed:
                 c.itemconfigure(s['tag'],state='hidden'); s['sid']=None
+                s['model']=None  # A hidden pooled row must be fully shown on reuse.
         self.visible=visible
         self.app.tiles=visible  # identity map for selection, cache retention, diagnostics
         self.last_range=view; self.dirty=False

@@ -3,10 +3,12 @@ import ast
 from pathlib import Path
 
 TRANSLATIONS = {
+    'Закрываю Steam перед проверкой на валид…': 'Closing Steam before checking validity…',
+    'Для проверки токенов закройте Steam. Проверка выполняет отдельный вход.': 'Close Steam before checking tokens. The check performs a separate logon.',
     'Стоп: ': 'Stop: ',
     'Стоп: 0 / ': 'Stop: 0 / ',
     'Невалид': 'Invalid',
-    'Проверить токены': 'Check tokens',
+    'Проверить на валид': 'Check validity',
     'Не удалось сохранить результаты проверки токенов.': 'Could not save token check results.',
     'Текущий аккаунт': 'Current account',
     'Выполнение действия': 'Working',

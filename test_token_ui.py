@@ -31,6 +31,7 @@ class TokenUI(unittest.TestCase):
             stack.enter_context(patch.object(module.App, 'check_updates'))
             stack.enter_context(patch.object(module.App, 'request_avatar'))
             stack.enter_context(patch.object(module.App, 'auto_restore_steam_preferences'))
+            stack.enter_context(patch.object(module, 'steam_is_running', return_value=False))
             stack.enter_context(patch.object(module, 'refresh_discord_icon', side_effect=lambda value: dict(value)))
             ui = module.App()
             ui.update()
@@ -49,12 +50,14 @@ class TokenUI(unittest.TestCase):
                 self.assertFalse(hasattr(ui, 'ban_check'))
                 expected = {A: token_status.from_result(1), B: token_status.from_result(121),
                             C: token_status.from_result(84)}
-                def batch(rows, *args):
+                def batch(rows, *args, **kwargs):
                     for row in rows:
                         yield row['steam_id'], expected[row['steam_id']]
-                with patch.object(token_status, 'scan', side_effect=batch):
+                with patch.object(token_status, 'scan', side_effect=batch), \
+                     patch.object(module, 'close_steam') as close:
                     ui.token_check.invoke()
                     pump(lambda: not ui.token_busy)
+                    close.assert_called_once_with(store.root / 'steam.exe')
                 for sid, result in expected.items():
                     self.assertEqual(store.load()['accounts'][sid]['token_status']['state'], result['state'])
                     ui.account_list.paint()
@@ -80,8 +83,16 @@ class TokenUI(unittest.TestCase):
                     pump(lambda: not ui.token_busy)
                 for sid in (A, B, C):
                     self.assertEqual(store.load()['accounts'][sid]['token_status']['state'], 'unknown')
+                # A failed shutdown must never send a token to Steam.
+                with patch.object(module, 'close_steam', side_effect=OSError('fixture')), \
+                     patch.object(token_status, 'scan') as scan:
+                    ui.check_tokens()
+                    pump(lambda: not ui.token_busy)
+                    scan.assert_not_called()
+                    self.assertFalse(ui.busy)
+                    self.assertTrue(all(value.get('state') == 'unknown' for value in ui.token_results.values()))
                 # Stop remains usable while a batch worker is in flight.
-                def waiting(rows, load, validate, cancel):
+                def waiting(rows, load, validate, cancel, **kwargs):
                     cancel.wait(2)
                     return
                     yield

@@ -31,6 +31,7 @@ def check(out=None):
         stack.enter_context(patch('app.DiscordPresence.run'))
         stack.enter_context(patch('app.active_session',return_value=(0,0)))
         stack.enter_context(patch('app.App.check_updates'))
+        stack.enter_context(patch('app.App.auto_restore_steam_preferences'))
         stack.enter_context(patch('app.public_download',side_effect=AssertionError('no HTTP in UI smoke')))
         launch=stack.enter_context(patch('app.launch_external',side_effect=AssertionError('no Steam in UI smoke')))
         root=app.App()
@@ -49,6 +50,12 @@ def check(out=None):
             assert first in root.avatar_images,'First mapped frame must have warm local avatar'
             assert all(s['photo'] is not None for sid,s in view.visible.items() if view.index[sid]<6)
             ready(lambda:len(root.disk_seen)==1000)
+            # Hidden pooled rows must reappear even with identical cached models.
+            view=root.account_list
+            view.set_rows([])
+            view.set_rows(root.shown_rows)
+            for slot in view.visible.values():
+                assert view.canvas.itemcget(slot['card'],'state') != 'hidden'
             root.refresh_accounts()
             pump(100)
             first_picture=root.avatar_images[first]

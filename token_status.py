@@ -121,8 +121,9 @@ def endpoint_url(endpoint):
 
 class Checker:
     """One sequential batch; directory cache lives only for this batch."""
-    def __init__(self, cancel=None):
+    def __init__(self, cancel=None, can_logon=None):
         self.cancel = cancel if cancel is not None else threading.Event()
+        self.can_logon = can_logon
         self.endpoints = None
 
     def cancelled(self):
@@ -163,10 +164,14 @@ class Checker:
 
     def logon(self, url, token, sid):
         self.cancelled()
+        if self.can_logon is not None and not self.can_logon():
+            return report('unknown', 'client_running')
         connection = websocket.create_connection(url, timeout=CONNECT_TIMEOUT,
                                                    suppress_origin=True, redirect_limit=0)
         try:
             self.cancelled()
+            if self.can_logon is not None and not self.can_logon():
+                return report('unknown', 'client_running')
             body = MESSAGES['Logon'](protocol_version=PROTOCOL_VERSION,
                                      client_language='english', should_remember_password=False,
                                      machine_name='krite token check', supports_rate_limit_response=True,
@@ -253,8 +258,8 @@ def from_result(code):
     return report('unknown', 'steam', code)
 
 
-def scan(rows, load_token, validate, cancel):
-    checker = Checker(cancel)
+def scan(rows, load_token, validate, cancel, can_logon=None):
+    checker = Checker(cancel, can_logon)
     for row in rows:
         if cancel.is_set():
             return
@@ -275,7 +280,7 @@ def scan(rows, load_token, validate, cancel):
             token = None
         yield sid, result
         # Stop global infrastructure failures rather than retrying every account.
-        if result.get('reason') in ('rate_limit', 'connection', 'timeout', 'response'):
+        if result.get('reason') in ('rate_limit', 'connection', 'timeout', 'response', 'client_running'):
             return
         if cancel.wait(.35):
             return
@@ -297,6 +302,8 @@ def badge(data, en=False):
 
 def description(data, en=False):
     reasons = {
+        'client_running': ('Проверка остановлена: закройте Steam и повторите её.',
+                           'Check stopped: close Steam and try again.'),
         'accepted': ('Steam подтвердил вход по токену.', 'Steam accepted the token logon.'),
         'rejected': ('Steam отклонил вход по токену.', 'Steam rejected the token logon.'),
         'claims': ('Токен повреждён, просрочен или не подходит для клиента Steam.',
