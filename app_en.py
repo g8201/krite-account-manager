@@ -862,7 +862,7 @@ class Accounts:
             for user in users.values():
                 if not isinstance(user, dict):
                     raise ValueError('Steam user entry is corrupted.')
-                for field in ('MostRecent', 'AutoLogin', 'AllowAutoLogin', 'RememberPassword'):
+                for field in ('MostRecent', 'AutoLogin'):
                     for old in list(user):
                         if old.casefold() == field.casefold():
                             del user[old]
@@ -872,7 +872,6 @@ class Accounts:
         config_path = self.root / 'config' / 'config.vdf'
         if not remove:
             config_doc = parse_vdf(config_path.read_text(encoding='utf-8-sig')) if config_path.exists() else {}
-            disable_chooser(config_doc)
         paths = (self.path, self.state) if remove else (self.path, self.state, config_path)
         vault_path = token_vault_path()
         vault = None
@@ -1326,6 +1325,8 @@ class App(ctk.CTk):
         self.account_count.grid(row=0, column=0, sticky='w', padx=(4, 0))
         self.ban_check = ctk.CTkButton(section, text='Check bans', image=glyph('shield', '#97e9d4'), width=154, height=31, corner_radius=9, fg_color='#233d3e', hover_color='#335657', text_color='#b9f3e6', command=self.check_bans)
         self.ban_check.grid(row=0, column=1, sticky='e')
+        self.repair_button = ctk.CTkButton(section, text='Restore Steam sign-in', width=176, height=31, corner_radius=9, fg_color='#403353', hover_color='#594570', command=self.restore_steam_preferences)
+        self.repair_button.grid(row=0, column=2, padx=(8, 0))
         self.account_list = AccountCanvas(accounts_tab, self, fg_color='transparent', corner_radius=0, scrollbar_button_color='#40394f', scrollbar_button_hover_color='#956fe4')
         self.account_list.grid(row=3, column=0, sticky='nsew', pady=(0, 1))
         self.tabs.on_change = self.update_filter_visibility
@@ -1705,6 +1706,25 @@ class App(ctk.CTk):
             sid, remove = self.next_request
             self.next_request = None
             self.launch_operation(sid, remove=remove)
+
+    def restore_steam_preferences(self):
+        if self.busy or self.accounts is None or self.opening_sid is not None:
+            self.set_status('Wait for the current operation to finish', 'pending')
+            return
+        if not messagebox.askyesno('Restore Steam sign-in', 'Steam will close. Restore remember-login settings for regular accounts from Krite backups?', parent=self):
+            return
+        self.busy = True
+        self.repair_button.configure(state='disabled')
+
+        def worker():
+            try:
+                from steam_preferences import restore_manual_preferences
+                close_steam(self.accounts.root / 'steam.exe')
+                count = restore_manual_preferences(self.accounts, parse_vdf, dump_vdf, atomic_write)
+                self.messages.put(('preferences_repaired', 0, (count, None)))
+            except Exception as error:
+                self.messages.put(('preferences_repaired', 0, (0, str(error))))
+        threading.Thread(target=worker, daemon=True).start()
 
     def update_action(self):
         if self.update_ready is not None:
@@ -2413,6 +2433,13 @@ class App(ctk.CTk):
         try:
             while time.perf_counter() < deadline:
                 stage, identifier, payload = self.messages.get_nowait()
+                if stage == 'preferences_repaired':
+                    self.busy = False
+                    self.repair_button.configure(state='normal')
+                    count, error = payload
+                    self.set_status(error if error else f'Accounts restored: {count}. Open Steam and sign in with your password.' if count else 'No backup values found. Sign in to Steam with your password and enable remember account.', 'error' if error else 'success' if count else 'pending')
+                    self.refresh_accounts()
+                    continue
                 if stage == 'ban':
                     generation, data, index, count = payload
                     if self.ban_results.get(identifier, {}).get('generation') != generation:
