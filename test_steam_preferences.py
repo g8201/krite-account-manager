@@ -45,3 +45,24 @@ class PreferenceRecoveryTests(unittest.TestCase):
             (base/'restore.json').write_text(json.dumps({'files':[str(store.root/'other'/'loginusers.vdf')]}))
             (base/'0-loginusers.vdf').write_text(app.dump_vdf(store.document()),encoding='utf-8')
             self.assertEqual(restore_manual_preferences(store,app.parse_vdf,app.dump_vdf,app.atomic_write),0)
+
+
+class AutomaticMigrationTests(unittest.TestCase):
+    def test_running_client_is_never_modified(self):
+        from steam_preferences import migrate_manual_preferences
+        with fixture() as (store,_,launch):
+            original=store.path.read_bytes()
+            self.assertIsNone(migrate_manual_preferences(store,app.parse_vdf,app.dump_vdf,app.atomic_write,lambda:False))
+            self.assertEqual(original,store.path.read_bytes())
+            self.assertNotIn('manual_preferences_repair_v1',store.load())
+            launch.assert_not_called()
+
+    def test_migration_is_recorded_once(self):
+        from steam_preferences import migrate_manual_preferences
+        from unittest.mock import patch
+        with fixture() as (store,_,_):
+            with patch('steam_preferences.restore_manual_preferences',return_value=2) as restore:
+                self.assertEqual(migrate_manual_preferences(store,app.parse_vdf,app.dump_vdf,app.atomic_write,lambda:True),2)
+                self.assertEqual(migrate_manual_preferences(store,app.parse_vdf,app.dump_vdf,app.atomic_write,lambda:True),0)
+                self.assertEqual(restore.call_count,1)
+                self.assertTrue(store.load()['manual_preferences_repair_v1'])
