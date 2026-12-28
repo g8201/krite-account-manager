@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 
-def restore_manual_preferences(store, parse, dump, write):
+def restore_manual_preferences(store, parse, dump, write, can_write=lambda: True):
     target=store.path
     original=target.read_bytes()
     document=parse(original.decode('utf-8-sig'))
@@ -52,6 +52,8 @@ def restore_manual_preferences(store, parse, dump, write):
             continue
     if not changes:return 0
     # No token/cache restoration, synthetic values, or edits to new/unrelated users.
+    if not can_write():
+        raise OSError('Steam started during recovery; retry after closing it')
     if target.read_bytes()!=original:
         raise OSError('Steam settings changed during recovery; retry after closing Steam')
     backup=base/'PreferenceRecovery'/str(time.time_ns())
@@ -59,3 +61,16 @@ def restore_manual_preferences(store, parse, dump, write):
     (backup/target.name).write_bytes(original)
     write(target,dump(document).encode('utf-8'))
     return len(changes)
+
+
+def migrate_manual_preferences(store, parse, dump, write, steam_closed):
+    if not steam_closed():
+        return None
+    state=store.load()
+    if state.get('manual_preferences_repair_v1'):
+        return 0
+    count=restore_manual_preferences(store,parse,dump,write,can_write=steam_closed)
+    state=store.load()
+    state['manual_preferences_repair_v1']=True
+    store.save(state)
+    return count
