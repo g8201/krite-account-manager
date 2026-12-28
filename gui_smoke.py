@@ -23,8 +23,10 @@ def check():
         context.enter_context(patch('app.steam_root', return_value=store.root))
         context.enter_context(patch('app.Accounts', return_value=store))
         context.enter_context(patch('app.refresh_discord_icon', side_effect=lambda value: dict(value)))
-        context.enter_context(patch.dict(os.environ, KRITE_STEAM_WEB_API_KEY=''))
-        download = context.enter_context(patch('app.public_download', side_effect=lambda url: ('<profile><steamID64>'+url.split('/')[4]+'</steamID64><vacBanned>0</vacBanned></profile>').encode()))
+        download = context.enter_context(patch('app.public_download'))
+        def synthetic_scan(rows, *args):
+            return [(row['steam_id'], {'state':'valid', 'reason':'accepted'}) for row in rows]
+        context.enter_context(patch('token_status.scan', side_effect=synthetic_scan))
         from test_avatars import picture
         from app import decode_avatar
         context.enter_context(patch('app.Avatars.fetch', return_value=decode_avatar(picture())))
@@ -100,15 +102,15 @@ def check():
             root.update()
             time.sleep(.02)
         assert root.phase > initial_phase
-        assert not root.ban_busy and not root.ban_results and not download.called
-        root.ban_check.invoke()
+        assert not root.token_busy and not root.token_results and not download.called
+        root.token_check.invoke()
         end = time.monotonic() + 2
-        while root.ban_busy and time.monotonic() < end:
+        while root.token_busy and time.monotonic() < end:
             root.update()
-        assert not root.ban_busy and set(root.ban_results) == {A,B}
-        assert all(b.cget('text') == 'Блокировки' for b in root.ban_buttons.values())
+        assert not root.token_busy and set(root.token_results) == {A,B}
+        assert all(b.cget('text') == 'Валид' for b in root.token_buttons.values())
         root.refresh_accounts()
-        assert download.call_count == 6
+        download.assert_not_called()
         def bounds(parent):
             for widget in parent.winfo_children():
                 if widget.winfo_manager() in ('grid', 'pack'):
@@ -460,11 +462,11 @@ def check():
         from app import dump_vdf
         store.path.write_text(dump_vdf(doc), encoding='utf-8')
         root.refresh_accounts(force=True)
-        pump(lambda: not root.avatar_pending and not root.ban_busy)
-        root.ban_check.invoke()
-        pump(lambda: not root.ban_busy)
-        assert len(root.ban_results) == 8 and A not in root.ban_results
-        assert all(data['vac'] is False for data in root.ban_results.values())
+        pump(lambda: not root.avatar_pending and not root.token_busy)
+        root.token_check.invoke()
+        pump(lambda: not root.token_busy)
+        assert len(root.token_results) == 8 and A not in root.token_results
+        assert all(data['state'] == 'valid' for data in root.token_results.values())
         end = time.monotonic() + .4
         while time.monotonic() < end:
             root.update()
@@ -512,20 +514,14 @@ def check():
         assert cards == root.tiles and abs(viewport.yview()[0] - anchor) < .001
         for index, tile in enumerate(root.tiles.values()):
             assert abs(tile.winfo_y() - (root.ROW_STEP*index + 4)*root.status._get_widget_scaling()) < 2
-        with patch('app.public_download', side_effect=lambda url: ('<profile><steamID64>'+url.split('/')[4]+'</steamID64><vacBanned>1</vacBanned></profile>').encode()):
-            root.ban_check.invoke()
-            pump(lambda: not root.ban_busy)
-            assert all(button.cget('text') == 'VAC' for button in root.ban_buttons.values())
+        with patch('token_status.scan', side_effect=lambda rows, *args:
+                   [(row['steam_id'], {'state':'invalid', 'reason':'rejected', 'code':121}) for row in rows]):
+            root.token_check.invoke()
+            pump(lambda: not root.token_busy)
+            assert all(button.cget('text') == 'Невалид' for button in root.token_buttons.values())
             assert cards == root.tiles
-            previous = set(root.winfo_children())
-            root.ban_buttons[bottom].invoke()
-            root.update()
-            dialog = (set(root.winfo_children()) - previous).pop()
-            assert dialog.winfo_viewable() and dialog.overrideredirect()
-            dialog.event_generate('<Escape>')
-            root.update()
-            if dialog.winfo_exists():
-                dialog.destroy()
+            root.token_details(bottom)
+            assert '121' in root.toast_text[0]
         viewport.yview_moveto(0)
         root.update()
         hidden = [tile for tile in cards.values()

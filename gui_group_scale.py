@@ -24,7 +24,7 @@ def check():
             context.enter_context(patch('app.Accounts', return_value=store))
             context.enter_context(patch('app.refresh_discord_icon', side_effect=lambda value: dict(value)))
             context.enter_context(patch('app.Avatars.fetch', return_value=app.decode_avatar(picture())))
-            context.enter_context(patch('ban_status.public_status', return_value={'vac':False}))
+            context.enter_context(patch('token_status.Checker.check', return_value={'state':'valid','reason':'accepted'}))
             for _ in range(10):
                 try:
                     root = app.App()

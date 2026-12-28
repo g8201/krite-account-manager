@@ -3,6 +3,11 @@ import ast
 from pathlib import Path
 
 TRANSLATIONS = {
+    'Стоп: ': 'Stop: ',
+    'Стоп: 0 / ': 'Stop: 0 / ',
+    'Невалид': 'Invalid',
+    'Проверить токены': 'Check tokens',
+    'Не удалось сохранить результаты проверки токенов.': 'Could not save token check results.',
     'Текущий аккаунт': 'Current account',
     'Выполнение действия': 'Working',
     'Не удалось выполнить действие': 'Action failed',
@@ -27,7 +32,6 @@ TRANSLATIONS = {
     'Добавить в группу': 'Add to group',
     'Убрать из группы': 'Remove from group',
 
-    'Проверить баны': 'Check bans',
     'Успешный вход в аккаунт «': 'Signed in to «',
     'Успешный вход в аккаунт': 'Signed in to Steam',
     'Steam не подтвердил вход · время ожидания истекло': 'Steam sign-in confirmation timed out',

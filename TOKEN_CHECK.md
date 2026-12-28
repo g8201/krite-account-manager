@@ -1,0 +1,109 @@
+# Steam client token checker
+
+This revision replaces the former restriction scanner with validity checks for
+the saved Steam client refresh tokens already supported by Krite. It does not
+query VAC, game bans, Community bans, or matchmaking statistics.
+
+Base: `g8201/krite-account-manager` main commit
+`a38ca7493c3bff2a3d79599a69652df505684929` (2026-12-28).
+The current AccountCanvas renderer, dimensions, navigation, styling, animations
+and Steam preference recovery are preserved. Only the old restriction action
+and badge behavior change; token status uses the same canvas positions.
+
+## Operation
+
+1. Load the selected account's saved credential through the existing Windows
+   DPAPI vault/legacy ConnectCache reader. No credential is sent to a third party.
+2. Check JWT format, issuer, client audience, expiry and matching SteamID locally.
+   Passing these checks alone never produces Valid.
+3. Fetch the public Steam CM directory over HTTPS. Choose up to three TLS
+   WebSocket CMs from Valve domains. Reject unexpected hosts and redirects.
+4. Send `CMsgClientLogon` (EMsg 5514), putting the refresh token in field 108.
+   Use a random logon instance identifier; never request to kick another session.
+5. Wait for `CMsgClientLogonResponse` (EMsg 751). Valid requires EResult 1 and a
+   matching SteamID/session in the returned envelope. Immediately send ClientLogOff
+   (706) for this checker session and close the socket.
+
+The checker does not launch/close the desktop Steam client, write Steam config,
+renew refresh tokens, get web cookies, or change persona state. A check is an
+actual short authentication attempt and can appear in Steam session history.
+
+## Result handling
+
+The numeric mapping is centralized at the top of `token_status.py`:
+
+- EResult 1: Valid, provided the returned account and session match.
+- EResults 5, 15, 17, 18, 26, 27, 43, 51, 77, 114, 121: Invalid for token sign-in.
+  This is a direct authentication response, not a separate ban scan.
+- Rate limits (25, 84, 87, 105), confirmation/Guard/captcha/agreement requirements,
+  timeouts, disconnects and unfamiliar responses: Unconfirmed. Never Invalid.
+- Missing or unreadable local credentials: No token. The account itself is not
+  declared invalid.
+
+The batch runs sequentially with a cancellable delay. Rate limits and connection,
+timeout, or protocol failures stop the remaining batch; unchecked rows stay
+Unconfirmed. A new import, sign-in or removal cancels the current generation so
+its late results cannot overwrite newer actions. A card click rechecks one
+account. Right-click shows reason, EResult and timestamp.
+
+Only state, reason, EResult and timestamp are stored in the existing account
+history. Results survive account refresh/restart. Reimport resets old status.
+The timestamp matters: a token may be revoked after a successful check.
+
+## Protocol provenance
+
+Inspected on 2026-12-28:
+
+- [node-steam-session: refreshAccessToken limitations](https://github.com/DoctorMcKay/node-steam-session#refreshaccesstoken).
+  SteamClient token derivation on an unauthenticated Web API/CM request can be
+  denied independently of token validity; it is deliberately not the checker.
+- [node-steam-user logon implementation](https://github.com/DoctorMcKay/node-steam-user/blob/master/components/09-logon.js):
+  client refresh-token logon, protocol version, SteamID envelope and token field.
+- [node-steam-user WebSocket transport](https://github.com/DoctorMcKay/node-steam-user/blob/master/components/connection_protocols/websocket.js):
+  CM directory selection and `/cmsocket/` transport.
+- [Valve protobuf login messages](https://github.com/SteamDatabase/Protobufs/blob/master/steam/steammessages_clientserver_login.proto)
+  and [protobuf envelopes](https://github.com/SteamDatabase/Protobufs/blob/master/steam/steammessages_base.proto),
+  as extracted in SteamDatabase's protocol repository.
+- [Steam message IDs](https://github.com/DoctorMcKay/node-steam-session/blob/master/src/enums-steam/EMsg.ts)
+  and [Steam EResult values](https://github.com/DoctorMcKay/node-steam-session/blob/master/src/enums-steam/EResult.ts).
+
+Only the needed protobuf fields are defined in a private descriptor pool. Unknown
+Valve fields are handled by protobuf. Envelope and gzip expansion sizes/depth
+are bounded. The existing PyInstaller build discovers this Python module and its
+pinned `websocket-client==1.8.0` and `protobuf==5.29.2` dependencies.
+
+## Verification
+
+Run from this directory on Windows with Python 3.12:
+
+```bat
+build.cmd
+```
+
+Or test without building:
+
+```bat
+python -m pip install -r requirements-build.txt
+python make_english.py
+python -m unittest discover -s . -q
+```
+
+`test_token_status.py` covers protocol serialization, plain/gzip envelopes,
+malformed/oversized messages, identity mismatch, explicit rejections, temporary
+failures, throttling, cancellation, persistence and removal. `test_token_ui.py`
+uses temporary synthetic accounts in both Windows language variants; it checks
+batch and individual buttons, generation cancellation and saved status.
+
+Observed on Windows x64 / Python 3.12.16: all 115 tests passed, including
+the existing 1000-account viewport test. Both RU and EN one-file executables
+built successfully and opened their main windows, then closed with exit code 0
+using isolated temporary application data. No installer was built and nothing
+was pushed or published.
+
+A live public directory request and a single synthetic, deliberately invalid
+JWT were tested against Steam on 2026-12-28. Steam returned EResult 5; Krite
+classified it Invalid. No actual account credentials were read for this probe.
+Successful authentication with a real valid token and simultaneous desktop
+Steam behavior remain unverified. To verify those, import a token for your own
+account, use its Check token badge and confirm a timestamped Valid result while
+the desktop client remains usable.

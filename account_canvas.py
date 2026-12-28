@@ -25,6 +25,7 @@ class AccountCanvas(ctk.CTkFrame):
         self.canvas.configure(yscrollcommand=self.scrolled)
         self.canvas.bind('<Configure>',self.resize)
         self.canvas.bind('<MouseWheel>',self.wheel)
+        self.canvas.bind('<Button-3>',self.token_info)
         self.canvas.bind('<Button-4>',lambda e:self.wheel_delta(120))
         self.canvas.bind('<Button-5>',lambda e:self.wheel_delta(-120))
         self.canvas.bind('<Motion>',self.motion)
@@ -124,10 +125,10 @@ class AccountCanvas(ctk.CTkFrame):
         c=self.canvas
         tag='row'+str(len(self.slots))
         s={'tag':tag,'sid':None,'y':0,'model':None,'photo':None,'hover':False}
-        for key in ('card','avatar_bg','enter_bg','pin_bg','delete_bg','ban_bg','state_bg'):
+        for key in ('card','avatar_bg','enter_bg','pin_bg','delete_bg','token_bg','state_bg'):
             s[key]=c.create_polygon(0,0,0,0,0,0,smooth=True,splinesteps=10,fill=self.app.CARD,outline='',tags=tag)
         s['image']=c.create_image(0,0,anchor='nw',tags=tag)
-        for key in ('initial','title','detail','enter','delete','ban','state'):
+        for key in ('initial','title','detail','enter','delete','token','state'):
             s[key]=c.create_text(0,0,text='',anchor='w' if key in ('title','detail') else 'center',tags=tag)
         s['pin']=c.create_image(0,0,tags=tag)
         self.slots.append(s)
@@ -207,7 +208,7 @@ class AccountCanvas(ctk.CTkFrame):
         s['picture']=picture
         active=(int(sid)&0xffffffff)==(a.account_signature[1] if a.account_signature else 0)
         hover=sid==self.hover
-        badge=a.ban_badge(sid)
+        badge=a.token_badge(sid)
         name=' '.join(str(row.get('name') or row.get('login') or sid).split())
         detail=a.account_detail(row)
         model=(sid,name,detail,row.get('pinned'),row.get('result'),picture,active,hover,badge,geometry)
@@ -228,10 +229,10 @@ class AccountCanvas(ctk.CTkFrame):
         c.coords(s['initial'],35*scale,y+35*scale)
         c.itemconfigure(s['initial'],text='' if picture else name[:1].upper(),fill=a.TEXT,font=self.fonts['initial'])
         # Fixed controls, remaining width is measured before shortening the name.
-        action=width-176*scale; banx=action-124*scale
+        action=width-176*scale; tokenx=action-124*scale
         for key,text,yy,font,ink in [('title',name,y+25*scale,'title',a.TEXT),('detail',detail,y+46*scale,'detail',a.MUTED)]:
             c.coords(s[key],69*scale,yy)
-            c.itemconfigure(s[key],text=self.clipped(text,max(10,banx-80*scale),self.fonts[font]),font=self.fonts[font],fill=ink)
+            c.itemconfigure(s[key],text=self.clipped(text,max(10,tokenx-80*scale),self.fonts[font]),font=self.fonts[font],fill=ink)
         english=a.LANGUAGE_UI=='en'
         for key,left,bw,label,ink,fill in [('enter',action,78,'Sign in' if english else 'Войти','#eee2ff','#49375f'),
                    ('pin',action+84*scale,30,'◆' if row.get('pinned') else '◇','#d9c2ff','#403050' if row.get('pinned') else bg),
@@ -243,13 +244,13 @@ class AccountCanvas(ctk.CTkFrame):
                 c.itemconfigure(s[key],image=s['pin_photo'])
             else:
                 c.itemconfigure(s[key],text=label,fill=ink,font=self.fonts['button' if key=='enter' else 'symbol'])
-        state=('●  Active' if english else '●  Сейчас') if active else ('Incomplete' if english else 'Не завершён') if row.get('result')=='invalid' else ''
+        state=('●  Active' if english else '●  Сейчас') if active else ('Invalid' if english else 'Невалид') if row.get('result')=='invalid' else ''
         by=y+(44 if state else 35)*scale
-        self.rounded(s['ban_bg'],banx,by-10*scale,112*scale,22*scale,7*scale,fill=badge[1])
-        c.coords(s['ban'],banx+56*scale,by+scale)
-        c.itemconfigure(s['ban'],text=badge[0],fill=badge[2],font=self.fonts['button'])
-        self.rounded(s['state_bg'],banx,y+10*scale,112*scale,22*scale,7*scale,fill='#193b38' if active else '#492534')
-        c.coords(s['state'],banx+56*scale,y+21*scale)
+        self.rounded(s['token_bg'],tokenx,by-10*scale,112*scale,22*scale,7*scale,fill=badge[1])
+        c.coords(s['token'],tokenx+56*scale,by+scale)
+        c.itemconfigure(s['token'],text=badge[0],fill=badge[2],font=self.fonts['button'])
+        self.rounded(s['state_bg'],tokenx,y+10*scale,112*scale,22*scale,7*scale,fill='#193b38' if active else '#492534')
+        c.coords(s['state'],tokenx+56*scale,y+21*scale)
         c.itemconfigure(s['state'],text=state,fill='#a9e6cb' if active else '#f2b5c7',font=self.fonts['button'],state='normal' if state else 'hidden')
         c.itemconfigure(s['state_bg'],state='normal' if state else 'hidden')
         s.update(model=model,y=y)
@@ -264,7 +265,7 @@ class AccountCanvas(ctk.CTkFrame):
         if slot is None: return None
         sid=slot['sid']; x=event.x; w=self.canvas.winfo_width()
         action=w-176*scale
-        op='delete' if action+120*scale<=x<action+150*scale else 'pin' if action+84*scale<=x<action+114*scale else 'enter' if action<=x<action+78*scale else 'ban' if action-124*scale<=x<action-12*scale else 'row'
+        op='delete' if action+120*scale<=x<action+150*scale else 'pin' if action+84*scale<=x<action+114*scale else 'enter' if action<=x<action+78*scale else 'token' if action-124*scale<=x<action-12*scale else 'row'
         return sid,op
 
     def motion(self,event):
@@ -288,12 +289,16 @@ class AccountCanvas(ctk.CTkFrame):
     def activate(self,op):
         if self.focused in self.index: self.invoke(self.focused,op)
 
+    def token_info(self,event):
+        hit=self.hit(event)
+        if hit and hit[1]=='token':self.app.token_details(hit[0])
+
     def invoke(self,sid,op):
         if sid not in self.index: return
         if op=='enter': self.app.account_action(sid)
         elif op=='delete': self.app.account_action(sid,True)
         elif op=='pin': self.app.toggle_pin(sid)
-        elif op=='ban': self.app.ban_details(sid)
+        elif op=='token': self.app.check_tokens((sid,))
 
     def focus_row(self,delta):
         if not self.rows: return

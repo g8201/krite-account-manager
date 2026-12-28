@@ -6,11 +6,20 @@ Click the pin beside **Sign in** to keep an account at the top. **Pinned** filte
 
 Булавка справа от «Войти» закрепляет аккаунт в начале списка. Повторное нажатие снимает закрепление. Фильтр «Закреплённые» работает вместе с поиском. В активности Discord есть кнопка GitHub со ссылкой на проект.
 
-## Bans / Блокировки
+## Token checker / Проверка токенов
 
-**Check bans** scans saved SteamIDs on demand. Krite makes direct requests to Steam without opening a browser. Click an account's badge for Steam Community, VAC CS2 and CS2 cooldown. Account-wide VAC and game bans are shown separately when their game is unknown. The optional environment variable `KRITE_STEAM_WEB_API_KEY` enables GetPlayerBans. The public profile alone cannot reliably rule out restrictions. Private matchmaking data normally requires authorization and will remain unavailable without it. No session tokens are used by the scanner.
+**Проверить токены** последовательно проверяет сохранённые токены коротким входом на серверы Steam (CM over TLS WebSocket). Клиент Steam для проверки запускать не требуется. Проверка не изменяет файлы клиента и не обновляет refresh token. Плашка на карточке проверяет один аккаунт; правая кнопка мыши показывает причину, EResult и время результата. Кнопка **Стоп** останавливает пакет; при лимите Steam пакет останавливается автоматически.
 
-**Проверить баны** запускает проверку всех сохранённых SteamID по кнопке. Нажмите на плашку в карточке, чтобы увидеть блокировку сообщества Steam, VAC CS2 и кулдаун CS2. Общий VAC и игровой бан указаны отдельно, если игра неизвестна. Переменная окружения `KRITE_STEAM_WEB_API_KEY` включает GetPlayerBans. Публичный профиль не позволяет надёжно исключить все блокировки. Закрытая статистика требует авторизации. Проверка не открывает браузер и не использует токены сессии.
+- **Валид** — Steam подтвердил вход именно в этот аккаунт.
+- **Невалид** — токен некорректен/истёк либо Steam явно отклонил его при входе.
+- **Нет токена** — локальная копия отсутствует или недоступна; повторите импорт.
+- **Не проверен** — сеть, таймаут, лимит, дополнительное подтверждение или неоднозначный ответ. Это не означает невалидность.
+
+Результат и время сохраняются в `accounts.json`. Повторный импорт сбрасывает старую пометку. Это результат на момент проверки: Steam может отозвать токен позже. Импорт по-прежнему выполняет только локальные проверки; для серверной проверки нажмите **Проверить токены** после импорта.
+
+**Check tokens** validates saved client refresh tokens by a short Steam CM logon over TLS WebSocket, then disconnects. The desktop Steam client is not launched. Click a card's badge to check one account; right-click for reason, Steam EResult and timestamp. Stop cancels the batch. Steam throttling stops remaining requests. Results persist locally and are reset by reimport. Network failures, throttling, missing local credentials and confirmation requirements are never classified as invalid credentials.
+
+Protocol sources, result mapping and verification limits: [TOKEN_CHECK.md](TOKEN_CHECK.md).
 
 ## Install / Установка
 
@@ -31,13 +40,15 @@ Updates started in Krite install in the background and reopen the same language.
 - **Без запуска Steam** — сохраняет аккаунты существующим способом в настройки Steam. Открытый клиент закрывается перед записью и остаётся закрытым. Выбор аккаунта для автологина сохраняется.
 - **С запуском Steam** — сначала сохраняет пакет, затем один раз запускает Steam для последнего успешно сохранённого аккаунта.
 
-Повторы SteamID внутри пакета пропускаются (используется первый корректный токен). Уже сохранённый аккаунт обновляется. Некорректные и просроченные токены пропускаются; ошибки показаны по номеру строки без токенов. Успешные строки удаляются из поля ввода, ошибочные остаются для исправления. При ошибке записи изменения текущего аккаунта откатываются; ранее сохранённые аккаунты остаются. Перед записью создаются резервные копии по существующему пути. Импорт не проверяет подпись токена и не подтверждает вход: это проверяет Steam при последующем входе. У новых аккаунтов имя временно имеет вид `user_<SteamID64>` до получения данных Steam.
+Повторы SteamID внутри пакета пропускаются (используется первый корректный токен). Уже сохранённый аккаунт обновляется. Некорректные и просроченные токены пропускаются; ошибки показаны по номеру строки без токенов. Успешные строки удаляются из поля ввода, ошибочные остаются для исправления. При ошибке записи изменения текущего аккаунта откатываются; ранее сохранённые аккаунты остаются. Перед записью создаются резервные копии по существующему пути. Импорт не подтверждает вход: после него используйте «Проверить токены» для серверной проверки. У новых аккаунтов имя временно имеет вид `user_<SteamID64>` до получения данных Steam.
 
-The **Bulk import** tab accepts 1–1000 tokens, one per line, up to 4 MB. Save-only mode closes running Steam before writing and leaves it closed, preserving the selected auto-login account. Launch mode saves the batch, then starts Steam once for the last successfully saved account. Duplicate SteamIDs within a batch are skipped; existing accounts are updated. The report lists saved rows, duplicates and errors without exposing credentials. Successful rows leave the input; failed rows remain for retry. A failed account write rolls back that account, preserving prior successes. Token claims are checked locally; authenticity and sign-in still require Steam.
+The **Bulk import** tab accepts 1–1000 tokens, one per line, up to 4 MB. Save-only mode closes running Steam before writing and leaves it closed, preserving the selected auto-login account. Launch mode saves the batch, then starts Steam once for the last successfully saved account. Duplicate SteamIDs within a batch are skipped; existing accounts are updated. The report lists saved rows, duplicates and errors without exposing credentials. Successful rows leave the input; failed rows remain for retry. A failed account write rolls back that account, preserving prior successes. Import checks token claims locally; use Check tokens afterward for server-side validation.
 
 ## Проверки этой ревизии / Validation
 
-`python -m unittest discover -s . -q`, `python gui_smoke.py`, and `python gui_english_smoke.py` exercise synthetic accounts, both batch modes, no-launch behavior, selection preservation, duplicate detection, invalid input, partial write rollback, launch failure and the new UI. These checks use mocked Windows registry/DPAPI/process calls on Linux. No Windows executable or installer was built in this environment; real Steam sign-in and DPAPI on Windows remain unverified. Run `build.cmd` on Windows with Python 3.12 to build both executables and, when Inno Setup is present, the installer.
+This change is based on `main` commit `a38ca7493c3bff2a3d79599a69652df505684929`, preserving its native account canvas, navigation, layout, animations and password-login preference fixes. The existing restriction button and badges now check token validity.
+
+On Windows x64 / Python 3.12.16, `python -m unittest discover -s . -q` passed all 115 tests, including the current 1000-profile canvas smoke check and the Russian/English token-check UI tests. Both one-file executables were built with the pinned PyInstaller and were launched and closed successfully using isolated temporary application data. A live Steam probe rejected one synthetic token with EResult 5. A real valid token was not used, so successful target authentication remains unverified. Inno Setup was unavailable; no installer or GitHub release was produced. Run `build.cmd` on Windows with Python 3.12 to reproduce the normal build.
 
 ## Группы и источник аккаунта / Groups and import source
 
@@ -61,7 +72,7 @@ py -3.12 -m venv .venv
 "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
 ```
 
-`build.cmd` builds both language variants and compiles the installer when Inno Setup is installed. `app_en.py` is generated from `app.py` and `make_english.py` so both versions share the same logic. Update `make_english.py` when adding visible Russian text. Do not edit the generated English source directly. Source changes can be tested locally with `python -m unittest discover -s . -q` and `python gui_smoke.py` on a Linux test display.
+`build.cmd` builds both language variants and compiles the installer when Inno Setup is installed. `app_en.py` is generated from `app.py` and `make_english.py` so both versions share the same logic. Update `make_english.py` when adding visible Russian text. Do not edit the generated English source directly. Run `python -m unittest discover -s . -q` on Windows for the full suite, or `python gui_canvas_smoke.py` for the current viewport smoke check.
 
 ## Data and limitations
 

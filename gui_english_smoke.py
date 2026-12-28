@@ -21,7 +21,7 @@ def check():
             context.enter_context(patch('app_en.steam_root', return_value=store.root))
             context.enter_context(patch('app_en.Accounts', return_value=store))
             context.enter_context(patch('app_en.refresh_discord_icon', side_effect=lambda value: dict(value)))
-            context.enter_context(patch('ban_status.public_status', return_value={'vac':False}))
+            context.enter_context(patch('token_status.Checker.check', return_value={'state':'valid','reason':'accepted'}))
             root = App()
             root.after(1200,root.quit)
             root.mainloop()
