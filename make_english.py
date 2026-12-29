@@ -3,6 +3,7 @@ import ast
 from pathlib import Path
 
 TRANSLATIONS = {
+    'У аккаунта нет сохранённого логина. Войдите в него в Steam и обновите список.': 'The account has no saved login name. Sign in through Steam and refresh the list.',
     'Несколько аккаунтов — один пакет': 'Multiple accounts in one batch',
     'Список токенов': 'Token list',
     'Вставьте список токенов\nчерез кнопку или Ctrl+V': 'Paste your token list\nusing the button or Ctrl+V',
