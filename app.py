@@ -21,6 +21,7 @@ import struct
 import customtkinter as ctk
 from krite_ui import Navigation, glyph, initial_color
 from account_canvas import AccountCanvas
+from bulk_import_ui import BulkImportPanel
 from group_widgets import GroupList, GroupPicker
 import zlib
 import uuid
@@ -1891,29 +1892,31 @@ class App(ctk.CTk):
 
     def build_bulk_tab(self, tab):
         tab.columnconfigure(0, weight=1)
-        tab.rowconfigure(4, weight=1)
-        self.page_title(tab,'Массовая загрузка')
-        ctk.CTkLabel(tab, text='Каждый токен с новой строки. Открытый Steam будет закрыт перед сохранением.',
-                     text_color=self.MUTED, anchor='w').grid(row=1, column=0, sticky='ew', padx=14, pady=8)
+        tab.rowconfigure(0, weight=1)
         self.bulk_mode = tk.StringVar(value='save')
-        modes = ctk.CTkFrame(tab,fg_color=self.CARD,corner_radius=14,border_width=1,border_color=self.EDGE)
-        modes.grid(row=2, column=0, sticky='ew', padx=14, pady=6)
-        ctk.CTkRadioButton(modes, text='Без запуска Steam', variable=self.bulk_mode, value='save',
-                           fg_color=self.ACCENT, hover_color=self.GLOW, border_color='#566080').pack(side='left', padx=(14,20),pady=13)
-        ctk.CTkRadioButton(modes, text='С запуском Steam', variable=self.bulk_mode, value='launch',
-                           fg_color=self.ACCENT, hover_color=self.GLOW, border_color='#566080').pack(side='left',pady=13)
-
-        ctk.CTkLabel(tab,text='Один запуск для последнего сохранённого аккаунта',text_color=self.MUTED,
-                     anchor='w').grid(row=3,column=0,sticky='ew',padx=14)
-        self.bulk_tokens = ctk.CTkTextbox(tab, height=80, corner_radius=14, fg_color='#181623', border_width=1,
-                                         border_color=self.EDGE, font=ctk.CTkFont('Consolas', 12))
-        self.bulk_tokens.grid(row=4, column=0, sticky='nsew', padx=14, pady=8)
-        self.bulk_tokens.bind('<Control-KeyPress>', self.bulk_clipboard_event, add='+')
-        self.bulk_save = ctk.CTkButton(tab, text='Сохранить пакет', image=glyph('upload'), width=180, height=38, corner_radius=12, fg_color='#8666db',
-                                      hover_color=self.ACCENT, command=self.start_bulk)
-        self.bulk_save.grid(row=5, column=0, sticky='w', padx=14, pady=6)
-        self.bulk_result = ctk.CTkTextbox(tab, height=96, corner_radius=12, fg_color='#1c2b32', text_color='#9de3dc', border_width=1, border_color='#385053', state='disabled')
-        self.bulk_result.grid(row=6, column=0, sticky='ew', padx=14, pady=(6, 12))
+        self.bulk_panel = BulkImportPanel(tab, font=self.display_font, mode=self.bulk_mode,
+            on_submit=self.start_bulk, on_shortcut=self.bulk_clipboard_event, text={
+                'title': 'Массовая загрузка',
+                'subtitle': 'Несколько аккаунтов — один пакет',
+                'tokens': 'Список токенов',
+                'empty_tokens': 'Вставьте список токенов\nчерез кнопку или Ctrl+V',
+                'empty_result': 'Здесь появится результат сохранения',
+                'paste': 'Вставить',
+                'line_hint': 'Каждый токен с новой строки',
+                'mode': 'Режим сохранения',
+                'save': 'Без запуска Steam',
+                'save_hint': 'Steam останется закрытым',
+                'launch': 'С запуском Steam',
+                'launch_hint': 'Последний аккаунт из пакета',
+                'steam_hint': 'Перед сохранением пакета\nоткрытый Steam будет закрыт.',
+                'submit': 'Сохранить пакет',
+                'result': 'Результат загрузки',
+                'limits': 'До 1000 токенов · 4 МБ',
+            })
+        self.bulk_panel.grid(row=0, column=0, sticky='nsew', padx=2, pady=(2, 2))
+        self.bulk_tokens = self.bulk_panel.tokens
+        self.bulk_save = self.bulk_panel.submit
+        self.bulk_result = self.bulk_panel.result
 
     def bulk_clipboard_event(self, event, platform=None):
         action = clipboard_shortcut(event, platform)

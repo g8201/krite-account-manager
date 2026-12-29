@@ -82,6 +82,19 @@ Updates started in Krite install in the background and reopen the same language.
 
 ## Массовая загрузка / Bulk import
 
+Поле токенов, выбор режима и результат загрузки оформлены отдельными панелями
+в общей фиолетовой палитре. Кнопка «Вставить» использует существующий обработчик
+буфера обмена. Компоновка проверяется в RU/EN при размерах окна 900×600 и 1180×760
+и масштабе 100%, 125%, 150%, 200%. Логика импорта, сохранения и запуска Steam
+остаётся прежней.
+
+The redesigned bulk import page aligns the editor, mode cards and result panel.
+Paste uses the existing clipboard handler. Layout checks cover both languages,
+minimum and standard window sizes, and 100–200% scaling. Import processing and
+persistence retain their existing implementation.
+
+![Оформление массовой загрузки на тестовом запуске](ui-preview/screens/bulk-new.png)
+
 Вкладка **Массовая загрузка** принимает до 1000 токенов, каждый с новой строки (максимум 4 МБ). Два режима:
 
 - **Без запуска Steam** — сохраняет аккаунты существующим способом в настройки Steam. Открытый клиент закрывается перед записью и остаётся закрытым. Выбор аккаунта для автологина сохраняется.
