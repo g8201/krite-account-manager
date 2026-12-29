@@ -67,12 +67,19 @@ class NativeHistoryTests(unittest.TestCase):
         fake.refresh_accounts.assert_not_called()
         fake.after.assert_called_once_with(4000, fake.refresh_loop)
 
-    def test_native_action_opens_stock_client(self):
+    def test_native_action_selects_requested_account(self):
         fake = SimpleNamespace(accounts=self.store, account_rows=self.store.sync(),
-                               busy=False, set_status=Mock(), launch_operation=Mock())
+                               busy=False, opening_sid=None, set_status=Mock(), launch_operation=Mock())
         with patch.object(app, 'launch_external') as launch:
             app.App.account_action(fake, NEW)
-            launch.assert_called_once_with(self.store.root / 'steam.exe')
+            launch.assert_not_called()
+        fake.launch_operation.assert_called_once_with(sid=NEW, remove=False)
+
+    def test_native_action_queues_requested_account_while_busy(self):
+        fake = SimpleNamespace(accounts=self.store, busy=True, opening_sid=OLD,
+                               set_status=Mock(), launch_operation=Mock())
+        app.App.account_action(fake, NEW)
+        self.assertEqual(fake.next_request, (NEW, False))
         fake.launch_operation.assert_not_called()
 
     def test_native_only_selection_cannot_start_token_check(self):
@@ -83,11 +90,77 @@ class NativeHistoryTests(unittest.TestCase):
         app.App.check_tokens(fake)
         self.assertFalse(fake.token_busy)
 
-    def test_native_ids_do_not_expand_legacy_sign_in(self):
+    def test_native_switch_preserves_saved_preferences_without_token_access(self):
+        from test_accounts import fixture
+        for sid in (OLD, NEW):
+            with self.subTest(sid=sid), fixture() as (store, registry, launch):
+                doc = store.document()
+                doc['users'][sid] = {'AccountName': 'regular-user', 'PersonaName': 'Native profile',
+                    'RememberPassword': '1', 'AllowAutoLogin': '1', 'Custom': 'preserve'}
+                store.path.write_text(app.dump_vdf(doc), encoding='utf-8')
+                store.sync()
+                config = store.root / 'config' / 'config.vdf'
+                config.write_text(app.dump_vdf({'InstallConfigStore': {'Software': {'Valve': {
+                    'Steam': {'AlwaysShowUserChooser': '1'}}}}}), encoding='utf-8')
+                with patch.object(app, 'saved_token', side_effect=AssertionError('no token access')), \
+                     patch.object(app, 'install_token', side_effect=AssertionError('no token import')):
+                    result = store.change(sid)
+                users = store.document()['users']
+                self.assertEqual(result['steam_id'], sid)
+                self.assertEqual(result['warning'], '')
+                self.assertEqual(registry['AutoLoginUser'][0], 'regular-user')
+                self.assertEqual(users[sid]['MostRecent'], '1')
+                self.assertEqual(users[sid]['AutoLogin'], '1')
+                self.assertEqual(users[sid]['RememberPassword'], '1')
+                self.assertEqual(users[sid]['AllowAutoLogin'], '1')
+                self.assertEqual(users[sid]['Custom'], 'preserve')
+                for other, fields in users.items():
+                    if other != sid:
+                        self.assertEqual(fields['MostRecent'], '0')
+                        self.assertEqual(fields['AutoLogin'], '0')
+                self.assertEqual(app.branch(app.parse_vdf(config.read_text()), 'InstallConfigStore',
+                    'Software', 'Valve', 'Steam')['AlwaysShowUserChooser'], '1')
+                self.assertEqual(store.load()['accounts'][sid]['source'], 'steam')
+                persona, _ = app.invisible_preferences(store.root, sid)
+                self.assertTrue(persona.is_file())
+                launch.assert_called_once()
+
+    def test_native_switch_failure_restores_metadata_and_registry(self):
+        from test_accounts import fixture
+        with fixture(fail=True) as (store, registry, _):
+            doc = store.document()
+            doc['users'][NEW] = {'AccountName': 'regular-user', 'RememberPassword': '1'}
+            store.path.write_text(app.dump_vdf(doc), encoding='utf-8')
+            store.sync()
+            original = store.path.read_bytes(), store.state.read_bytes(), dict(registry)
+            with self.assertRaises(OSError):
+                store.change(NEW)
+            self.assertEqual((store.path.read_bytes(), store.state.read_bytes(), registry), original)
+
+    def test_native_switch_does_not_invent_remembered_session(self):
+        from test_accounts import fixture
+        with fixture() as (store, registry, launch):
+            doc = store.document()
+            doc['users'][NEW] = {'AccountName': 'regular-user', 'RememberPassword': '0',
+                                 'AllowAutoLogin': '0'}
+            store.path.write_text(app.dump_vdf(doc), encoding='utf-8')
+            store.sync()
+            store.change(NEW)
+            target = store.document()['users'][NEW]
+            self.assertEqual(target['RememberPassword'], '0')
+            self.assertEqual(target['AllowAutoLogin'], '0')
+            self.assertEqual(registry['AutoLoginUser'][0], 'regular-user')
+            launch.assert_called_once()
+
+    def test_native_id_support_does_not_change_imported_token_validation(self):
         self.store.sync()
-        with patch.object(app, 'launch_external') as launch:
+        state = self.store.load()
+        state['accounts'][NEW]['source'] = 'bulk'
+        self.store.save(state)
+        with patch.object(app, 'saved_token') as token, patch.object(app, 'launch_external') as launch:
             with self.assertRaises(ValueError):
                 self.store.change(NEW)
+            token.assert_not_called()
             launch.assert_not_called()
 
 
@@ -136,9 +209,11 @@ class NativeHistoryUI(unittest.TestCase):
                 canvas = ui.account_list.canvas
                 self.assertEqual(canvas.itemcget(slot['token'], 'text'), 'Steam')
                 self.assertEqual(canvas.itemcget(slot['enter'], 'text'),
-                                 'Open' if module.LANGUAGE == 'en' else 'Открыть')
-                ui.account_list.invoke(NEW, 'enter')
-                launch.assert_called_once_with(steam / 'steam.exe')
+                                 'Sign in' if module.LANGUAGE == 'en' else 'Войти')
+                with patch.object(ui, 'launch_operation') as operation:
+                    ui.account_list.invoke(NEW, 'enter')
+                    operation.assert_called_once_with(sid=NEW, remove=False)
+                launch.assert_not_called()
                 self.assertEqual(store.path.read_bytes(), original)
 
                 # Discovery continues while hidden, then reaches the visible list.

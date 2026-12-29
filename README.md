@@ -10,14 +10,18 @@ Click the pin beside **Sign in** to keep an account at the top. **Pinned** filte
 когда Steam сохраняет его в `config/loginusers.vdf`. Список проверяется каждые
 4 секунды, в том числе при свёрнутом окне. Поддерживаются SteamID64 за пределами
 старого фильтра `7656119…`. У таких профилей отображаются отметка Steam и кнопка
-«Открыть», запускающая обычный клиент Steam. Эта кнопка не переключает аккаунт.
-Группы и закрепления сохраняются, проверка токенов эти профили пропускает.
+«Войти», выбирающая сохранённый аккаунт и перезапускающая обычный клиент Steam.
+Steam использует свою сохранённую сессию и при необходимости запрашивает пароль
+или подтверждение. Группы и закрепления сохраняются, проверка токенов эти профили
+пропускает. Аккаунты с импортированными токенами используют прежний способ входа.
 
 After a normal password sign-in, Krite discovers the profile once Steam saves
 it in `config/loginusers.vdf`. Discovery runs every 4 seconds, including while
 minimized, and accepts SteamID64 values beyond the old `7656119…` filter. These
-profiles show a Steam badge and an **Open** button that launches the stock client
-without switching accounts. Groups and pins persist, and token checks skip them.
+profiles show a Steam badge and a **Sign in** button that selects the saved account
+and restarts the stock client. Steam uses its own saved session and may request a
+password or confirmation. Groups and pins persist, and token checks skip these
+profiles. Accounts with imported tokens retain their existing sign-in method.
 
 ## Token checker / Проверка токенов
 

@@ -252,7 +252,7 @@ class AccountCanvas(ctk.CTkFrame):
             c.coords(s[key],layout['text'],yy)
             c.itemconfigure(s[key],text=self.clipped(text,max(10,tokenx-layout['text']-12*scale),self.fonts[font]),font=self.fonts[font],fill=ink)
         english=a.LANGUAGE_UI=='en'
-        for key,left,bw,label,ink,fill in [('enter',action,84,('Open' if english else 'Открыть') if native else ('Sign in' if english else 'Войти'),'#eee2ff','#49375f'),
+        for key,left,bw,label,ink,fill in [('enter',action,84,'Sign in' if english else 'Войти','#eee2ff','#49375f'),
                    ('pin',layout['pin'],30,'◆' if row.get('pinned') else '◇','#d9c2ff','#403050' if row.get('pinned') else bg),
                    ('delete',layout['delete'],30,'×','#c2afcf',bg)]:
             self.rounded(s[key+'_bg'],left,y+18*scale,bw*scale,34*scale,8*scale,fill=fill)

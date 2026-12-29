@@ -492,7 +492,7 @@ def friend_preferences(value):
     raise ValueError('Could not read Steam status settings.')
 
 def invisible_preferences(steam, sid):
-    if not re.fullmatch('7656119\\d{10}', sid):
+    if not history_steam_id(sid):
         raise ValueError('Invalid SteamID for status.')
     account_id = str(int(sid) & 4294967295)
     path = Path(steam) / 'userdata' / account_id / 'config' / 'localconfig.vdf'
@@ -878,7 +878,7 @@ class Accounts:
         self.save(data)
 
     def change(self, sid, remove=False):
-        if not history_steam_id(sid) or (not remove and (not re.fullmatch('7656119\\d{10}', sid))):
+        if not history_steam_id(sid):
             raise ValueError('Invalid SteamID.')
         state = self.load()
         doc = self.document()
@@ -890,6 +890,8 @@ class Accounts:
         login = next((v for k, v in raw.items() if k.casefold() in ('accountname', 'login')), '')
         imported = raw.get('KriteSource') == 'bulk' or (known or {}).get('source') == 'bulk' or login == 'user_' + sid
         if not remove and imported:
+            if not re.fullmatch('7656119\\d{10}', sid):
+                raise ValueError('Invalid SteamID.')
             token = saved_token(self.root, sid, login)
             target_login = 'user_' + sid[-6:] if login == 'user_' + sid else login
             return install_token(token, target_login)
@@ -905,7 +907,7 @@ class Accounts:
             raise ValueError('Account entry is corrupted.')
         login = next((value for key, value in target.items() if key.casefold() == 'accountname'), '')
         if not remove and (not login):
-            raise ValueError('Account has no login. Add it with token sign-in.')
+            raise ValueError('The account has no saved login name. Sign in through Steam and refresh the list.')
         if remove:
             users.pop(sid, None)
             for previous in state['removed']:
@@ -2239,15 +2241,6 @@ class App(ctk.CTk):
 
     def account_action(self, sid, remove=False):
         if self.accounts is None:
-            return
-        if not remove and any((row['steam_id'] == sid and row.get('source') == 'steam' for row in self.account_rows)):
-            if self.busy:
-                return
-            try:
-                launch_external(self.accounts.root / 'steam.exe')
-                self.set_status('Sign in through Steam', 'neutral')
-            except OSError as error:
-                self.set_status(preparation_error(error), 'error')
             return
         if not remove and sid == self.opening_sid:
             return
