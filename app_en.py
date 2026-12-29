@@ -112,6 +112,14 @@ def avatar_mask():
     mask.putdata(pixels)
     return mask
 
+def history_steam_id(sid):
+    """Validate metadata identifiers without changing token claim validation."""
+    return isinstance(sid, str) and re.fullmatch('[0-9]{17}', sid) is not None and (76561197960265728 < int(sid) <= 76561202255233023 or re.fullmatch('7656119[0-9]{10}', sid) is not None)
+
+def native_history_entry(raw, sid):
+    fields = {key.casefold(): value for key, value in raw.items()}
+    return fields.get('kritesource') != 'bulk' and fields.get('accountname') not in ('', None, 'user_' + sid)
+
 class Avatars:
 
     def __init__(self, folder, steam=None):
@@ -120,7 +128,7 @@ class Avatars:
 
     def local(self, sid):
         """Read disk only, including stale copies while the network refreshes."""
-        if not re.fullmatch('7656119[0-9]{10}', sid):
+        if not history_steam_id(sid):
             raise ValueError('Invalid SteamID')
         paths = []
         if self.steam is not None:
@@ -721,9 +729,9 @@ class Accounts:
         if not isinstance(result, dict) or not isinstance(result.get('accounts'), dict) or (not isinstance(result.get('removed'), list)):
             raise ValueError('Krite account list is corrupted. Original file was preserved.')
         for sid, account in result['accounts'].items():
-            if not re.fullmatch('7656119\\d{10}', sid) or not isinstance(account, dict) or account.get('steam_id') != sid or (not all((isinstance(account.get(field, ''), str) for field in ('name', 'login', 'timestamp', 'group_id', 'source')))):
+            if not history_steam_id(sid) or not isinstance(account, dict) or account.get('steam_id') != sid or (not all((isinstance(account.get(field, ''), str) for field in ('name', 'login', 'timestamp', 'group_id', 'source')))):
                 raise ValueError('Krite history entry is corrupted. Original file was preserved.')
-        if not all((isinstance(sid, str) and re.fullmatch('7656119\\d{10}', sid) for sid in result['removed'])):
+        if not all((history_steam_id(sid) for sid in result['removed'])):
             raise ValueError('Deleted account list is corrupted.')
         groups = result.get('groups', {})
         if not isinstance(groups, dict) or not all((isinstance(k, str) and isinstance(v, str) for k, v in groups.items())):
@@ -740,7 +748,7 @@ class Accounts:
         branch(doc, 'users')
         return doc
 
-    def sync(self, restore=None):
+    def sync(self, restore=None, *, clean_stale=True):
         state = self.load()
         for account in state['accounts'].values():
             report = account.get('token_status')
@@ -748,11 +756,21 @@ class Accounts:
                 account['token_status_previous'] = {key: report[key] for key in ('state', 'reason', 'checked', 'code') if key in report}
                 account['token_status'] = dict(state='unknown', reason='checker_updated', checker_revision=token_status.CHECKER_REVISION)
         removed = set(state['removed'])
-        if restore is not None:
-            removed.difference_update([restore] if isinstance(restore, str) else restore)
+        restoring = {restore} if isinstance(restore, str) else set(restore or ())
+        removed.difference_update(restoring)
         users = branch(self.document(), 'users')
+        if removed.intersection(users) and sys.platform == 'win32':
+            try:
+                pid, active = active_session()
+                if pid and active and process_is_steam(pid):
+                    sid = str(76561197960265728 + active)
+                    raw = users.get(sid)
+                    if sid in removed and isinstance(raw, dict) and native_history_entry(raw, sid):
+                        removed.remove(sid)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
         for sid, raw in users.items():
-            if not re.fullmatch('7656119\\d{10}', sid) or not isinstance(raw, dict):
+            if not history_steam_id(sid) or not isinstance(raw, dict):
                 continue
             if sid in removed:
                 continue
@@ -762,11 +780,18 @@ class Accounts:
             if not fields.get('accountname') and (not fields.get('personaname')):
                 continue
             previous = state['accounts'].get(sid, {})
-            state['accounts'][sid] = {'steam_id': sid, 'login': fields.get('accountname', ''), 'name': fields.get('personaname') or fields.get('accountname', sid), 'timestamp': fields.get('timestamp', '0'), 'remembered': fields.get('rememberpassword') == '1', 'result': previous.get('result', ''), 'pinned': previous.get('pinned') is True, 'group_id': previous.get('group_id', ''), 'token_status': previous.get('token_status', {}), 'source': 'bulk' if fields.get('kritesource') == 'bulk' or fields.get('accountname') == 'user_' + sid else previous.get('source', '')}
+            is_bulk = fields.get('kritesource') == 'bulk' or fields.get('accountname') == 'user_' + sid
+            legacy_id = re.fullmatch('7656119[0-9]{10}', sid) is not None
+            if not legacy_id and (is_bulk or not native_history_entry(raw, sid)):
+                continue
+            source = 'bulk' if is_bulk else previous.get('source', '')
+            if not is_bulk and (not legacy_id or (not previous and sid not in restoring and native_history_entry(raw, sid))):
+                source = 'steam'
+            state['accounts'][sid] = {'steam_id': sid, 'login': fields.get('accountname', ''), 'name': fields.get('personaname') or fields.get('accountname', sid), 'timestamp': fields.get('timestamp', '0'), 'remembered': fields.get('rememberpassword') == '1', 'result': previous.get('result', ''), 'pinned': previous.get('pinned') is True, 'group_id': previous.get('group_id', ''), 'token_status': previous.get('token_status', {}), 'source': source}
             if 'token_status_previous' in previous:
                 state['accounts'][sid]['token_status_previous'] = previous['token_status_previous']
         stale = removed.intersection(users)
-        if stale:
+        if stale and clean_stale:
             try:
                 pid = active_session()[0]
                 if not (sys.platform == 'win32' and pid and process_is_steam(pid)) and (not steam_is_running()):
@@ -852,7 +877,7 @@ class Accounts:
         self.save(data)
 
     def change(self, sid, remove=False):
-        if not re.fullmatch('7656119\\d{10}', sid):
+        if not history_steam_id(sid) or (not remove and (not re.fullmatch('7656119\\d{10}', sid))):
             raise ValueError('Invalid SteamID.')
         state = self.load()
         doc = self.document()
@@ -970,7 +995,7 @@ class Accounts:
         ids = set(ids)
         if not ids:
             return {'removed': 0}
-        if not all((isinstance(sid, str) and re.fullmatch('7656119\\d{10}', sid) for sid in ids)):
+        if not all((history_steam_id(sid) for sid in ids)):
             raise ValueError('Invalid SteamID.')
         state, doc = (self.load(), self.document())
         if ids - (set(state['accounts']) | set(branch(doc, 'users'))):
@@ -1534,6 +1559,8 @@ class App(ctk.CTk):
         detail = (account.get('login') or account['steam_id'])[:24]
         if account.get('source') == 'bulk':
             detail += ' · Bulk import'
+        elif account.get('source') == 'steam':
+            detail += ' · Steam'
         group = self.group_names.get(account.get('group_id'))
         if group:
             detail += ' · ' + group
@@ -1993,7 +2020,15 @@ class App(ctk.CTk):
 
     def refresh_loop(self):
         if not self.winfo_ismapped():
-            self.accounts_refresh_job = self.after(1000, self.refresh_loop)
+            if not self.busy:
+                try:
+                    if self.accounts is None:
+                        self.accounts = Accounts(steam_root())
+                        self.avatars.steam = self.accounts.root
+                    self.accounts.sync(clean_stale=False)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    pass
+            self.accounts_refresh_job = self.after(4000, self.refresh_loop)
             return
         if self.pin_motion is not None or self.account_list.target is not None or self.account_list.drag_offset is not None or self.account_list.moves or self.token_animating or any((g.target is not None for g in self.group_lists)):
             self.accounts_refresh_job = self.after(500, self.refresh_loop)
@@ -2081,7 +2116,7 @@ class App(ctk.CTk):
             return
         if self.busy or self.opening_sid is not None or self.cancel.is_set() or (self.accounts is None):
             return
-        rows = tuple((dict(row) for row in self.account_rows if ids is None or row['steam_id'] in ids))
+        rows = tuple((dict(row) for row in self.account_rows if row.get('source') != 'steam' and (ids is None or row['steam_id'] in ids)))
         if not rows:
             return
         self.token_busy = True
@@ -2126,6 +2161,8 @@ class App(ctk.CTk):
         threading.Thread(target=worker, daemon=True).start()
 
     def token_details(self, sid):
+        if any((row['steam_id'] == sid and row.get('source') == 'steam' for row in self.account_rows)):
+            return
         data = self.token_results.get(sid, {})
         self.set_status(token_status.description(data, LANGUAGE == 'en'), 'pending')
 
@@ -2210,6 +2247,15 @@ class App(ctk.CTk):
 
     def account_action(self, sid, remove=False):
         if self.accounts is None:
+            return
+        if not remove and any((row['steam_id'] == sid and row.get('source') == 'steam' for row in self.account_rows)):
+            if self.busy:
+                return
+            try:
+                launch_external(self.accounts.root / 'steam.exe')
+                self.set_status('Sign in through Steam', 'neutral')
+            except OSError as error:
+                self.set_status(preparation_error(error), 'error')
             return
         if not remove and sid == self.opening_sid:
             return
