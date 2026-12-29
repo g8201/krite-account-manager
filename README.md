@@ -6,6 +6,19 @@ Click the pin beside **Sign in** to keep an account at the top. **Pinned** filte
 
 Булавка справа от «Войти» закрепляет аккаунт в начале списка. Повторное нажатие снимает закрепление. Фильтр «Закреплённые» работает вместе с поиском. В активности Discord есть кнопка GitHub со ссылкой на проект.
 
+После обычного входа через логин и пароль Krite автоматически добавляет профиль,
+когда Steam сохраняет его в `config/loginusers.vdf`. Список проверяется каждые
+4 секунды, в том числе при свёрнутом окне. Поддерживаются SteamID64 за пределами
+старого фильтра `7656119…`. У таких профилей отображаются отметка Steam и кнопка
+«Открыть», запускающая обычный клиент Steam. Эта кнопка не переключает аккаунт.
+Группы и закрепления сохраняются, проверка токенов эти профили пропускает.
+
+After a normal password sign-in, Krite discovers the profile once Steam saves
+it in `config/loginusers.vdf`. Discovery runs every 4 seconds, including while
+minimized, and accepts SteamID64 values beyond the old `7656119…` filter. These
+profiles show a Steam badge and an **Open** button that launches the stock client
+without switching accounts. Groups and pins persist, and token checks skip them.
+
 ## Token checker / Проверка токенов
 
 Исправление сохранения токенов: проверка больше не отправляет `ClientLogOff`
@@ -63,9 +76,9 @@ Download `krite-account-manager-setup.exe` from [Releases](https://github.com/g8
 
 The app checks the latest public GitHub Release on launch. A visible **Check for updates** button repeats the check at any time. It downloads the installer and its SHA-256 checksum, verifies the file, and switches the button to **Install update**. Installing requires one click; a network failure leaves the existing version usable. Every push to `main` builds a Windows installer and publishes a new versioned Release through GitHub Actions. Changes made only in chat or on a local computer are not published until committed and pushed.
 
-Updates started in Krite install in the background and reopen the same language. Removing an account closes Steam and removes the local entry from both lists. A stale copy restored by Steam stays hidden in Krite and is removed on refresh when Steam is closed. Add the account again in Krite to undo the exclusion.
+Updates started in Krite install in the background and reopen the same language. Removing an account closes Steam and removes the local entry from both lists. A stale copy restored by Steam stays hidden in Krite and is removed on refresh when Steam is closed. Add the account again in Krite or sign in to that account in the running official Steam client to undo the exclusion.
 
-Обновление из Krite устанавливается в фоне и снова открывает программу на выбранном языке. При удалении Krite закрывает Steam и убирает аккаунт из обоих локальных списков. Если Steam восстановит запись, Krite скроет её и удалит при обновлении списка с закрытым Steam. Чтобы вернуть аккаунт, добавьте его заново через Krite.
+Обновление из Krite устанавливается в фоне и снова открывает программу на выбранном языке. При удалении Krite закрывает Steam и убирает аккаунт из обоих локальных списков. Если Steam восстановит запись, Krite скроет её и удалит при обновлении списка с закрытым Steam. Чтобы вернуть аккаунт, добавьте его заново через Krite или войдите в него в работающем официальном клиенте Steam.
 
 ## Массовая загрузка / Bulk import
 

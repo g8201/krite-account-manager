@@ -1,11 +1,17 @@
 """Local account discovery tests; no Steam or authentication exchange."""
+from contextlib import ExitStack
+import os
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import app
+import app_en
 
 OLD = '76561198000000000'
 NEW = '76561200123456789'
@@ -83,3 +89,88 @@ class NativeHistoryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.store.change(NEW)
             launch.assert_not_called()
+
+
+@unittest.skipUnless(sys.platform == 'win32', 'requires Windows desktop')
+class NativeHistoryUI(unittest.TestCase):
+    def exercise(self, module):
+        with tempfile.TemporaryDirectory() as folder, ExitStack() as stack:
+            root = Path(folder)
+            stack.enter_context(patch.dict(os.environ, LOCALAPPDATA=folder))
+            steam = root / 'Steam'
+            (steam / 'config').mkdir(parents=True)
+            store = module.Accounts(steam, root / 'history.json')
+            store.path.write_text(module.dump_vdf({'users': {}}), encoding='utf-8')
+            stack.enter_context(patch.object(module, 'Accounts', return_value=store))
+            stack.enter_context(patch.object(module, 'steam_root', return_value=steam))
+            stack.enter_context(patch.object(module, 'active_session', return_value=(0, 0)))
+            for obj, method in ((module.DiscordPresence, 'run'),
+                                (module.App, 'check_updates'),
+                                (module.App, 'request_avatar'),
+                                (module.App, 'auto_restore_steam_preferences')):
+                stack.enter_context(patch.object(obj, method))
+            launch = stack.enter_context(patch.object(module, 'launch_external'))
+            credentials = stack.enter_context(patch.object(module, 'saved_token',
+                side_effect=AssertionError('native discovery must not read credentials')))
+            ui = module.App()
+            errors = []
+            ui.report_callback_exception = lambda *args: errors.append(str(args[1]))
+
+            def pump(predicate):
+                end = time.monotonic() + 4
+                while not predicate() and time.monotonic() < end:
+                    ui.update()
+                    time.sleep(.005)
+                self.assertTrue(predicate(), errors)
+
+            try:
+                pump(lambda: ui.winfo_ismapped())
+                # The official client writes a new entry after Krite starts.
+                records = {NEW: {'AccountName': 'newuser', 'PersonaName': 'New profile'}}
+                original = module.dump_vdf({'users': records}).encode('utf-8')
+                store.path.write_bytes(original)
+                ui.after_cancel(ui.accounts_refresh_job)
+                ui.refresh_loop()
+                pump(lambda: NEW in ui.account_list.visible)
+                slot = ui.account_list.visible[NEW]
+                canvas = ui.account_list.canvas
+                self.assertEqual(canvas.itemcget(slot['token'], 'text'), 'Steam')
+                self.assertEqual(canvas.itemcget(slot['enter'], 'text'),
+                                 'Open' if module.LANGUAGE == 'en' else 'Открыть')
+                ui.account_list.invoke(NEW, 'enter')
+                launch.assert_called_once_with(steam / 'steam.exe')
+                self.assertEqual(store.path.read_bytes(), original)
+
+                # Discovery continues while hidden, then reaches the visible list.
+                ui.withdraw()
+                ui.update()
+                records[OLD] = {'AccountName': 'regular', 'PersonaName': 'Older profile'}
+                original = module.dump_vdf({'users': records}).encode('utf-8')
+                store.path.write_bytes(original)
+                ui.after_cancel(ui.accounts_refresh_job)
+                ui.refresh_loop()
+                self.assertIn(OLD, store.load()['accounts'])
+                self.assertEqual(store.path.read_bytes(), original)
+                ui.deiconify()
+                pump(lambda: ui.winfo_ismapped())
+                ui.after_cancel(ui.accounts_refresh_job)
+                ui.refresh_loop()
+                pump(lambda: OLD in ui.account_list.visible)
+                self.assertEqual(len(ui.account_rows), 2)
+                credentials.assert_not_called()
+                self.assertFalse(errors, errors)
+            finally:
+                ui.close()
+
+    def test_russian(self):
+        subprocess.run([sys.executable, __file__, '--exercise', 'ru'], check=True, timeout=20)
+
+    def test_english(self):
+        subprocess.run([sys.executable, __file__, '--exercise', 'en'], check=True, timeout=20)
+
+
+if __name__ == '__main__':
+    if len(sys.argv) == 3 and sys.argv[1] == '--exercise':
+        NativeHistoryUI().exercise(app_en if sys.argv[2] == 'en' else app)
+    else:
+        unittest.main()
