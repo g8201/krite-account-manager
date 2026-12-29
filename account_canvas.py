@@ -219,10 +219,11 @@ class AccountCanvas(ctk.CTkFrame):
         active=(int(sid)&0xffffffff)==(a.account_signature[1] if a.account_signature else 0)
         hover=sid==self.hover
         selected=sid in a.selected_sids
-        badge=a.token_badge(sid)
+        native=row.get('source')=='steam'
+        badge=('Steam','#2c3041','#bbbed1') if native else a.token_badge(sid)
         name=' '.join(str(row.get('name') or row.get('login') or sid).split())
         detail=a.account_detail(row)
-        model=(sid,name,detail,row.get('pinned'),row.get('result'),picture,active,hover,badge,geometry,selected)
+        model=(sid,name,detail,row.get('pinned'),row.get('result'),picture,active,hover,badge,geometry,selected,native)
         if s['model']==model:
             delta=y-s['y']
             if delta: c.move(s['tag'],0,delta)
@@ -251,7 +252,7 @@ class AccountCanvas(ctk.CTkFrame):
             c.coords(s[key],layout['text'],yy)
             c.itemconfigure(s[key],text=self.clipped(text,max(10,tokenx-layout['text']-12*scale),self.fonts[font]),font=self.fonts[font],fill=ink)
         english=a.LANGUAGE_UI=='en'
-        for key,left,bw,label,ink,fill in [('enter',action,84,'Sign in' if english else 'Войти','#eee2ff','#49375f'),
+        for key,left,bw,label,ink,fill in [('enter',action,84,('Open' if english else 'Открыть') if native else ('Sign in' if english else 'Войти'),'#eee2ff','#49375f'),
                    ('pin',layout['pin'],30,'◆' if row.get('pinned') else '◇','#d9c2ff','#403050' if row.get('pinned') else bg),
                    ('delete',layout['delete'],30,'×','#c2afcf',bg)]:
             self.rounded(s[key+'_bg'],left,y+18*scale,bw*scale,34*scale,8*scale,fill=fill)
@@ -282,7 +283,9 @@ class AccountCanvas(ctk.CTkFrame):
         if slot is None: return None
         sid=slot['sid']; x=event.x; w=self.canvas.winfo_width()
         layout=row_layout(w,scale)
-        op='delete' if layout['delete']<=x<layout['delete']+30*scale else 'pin' if layout['pin']<=x<layout['pin']+30*scale else 'enter' if layout['enter']<=x<layout['enter']+84*scale else 'token' if layout['token']<=x<layout['token']+112*scale else 'row'
+        if sid not in self.index: return None
+        native=self.rows[self.index[sid]].get('source')=='steam'
+        op='delete' if layout['delete']<=x<layout['delete']+30*scale else 'pin' if layout['pin']<=x<layout['pin']+30*scale else 'enter' if layout['enter']<=x<layout['enter']+84*scale else 'token' if not native and layout['token']<=x<layout['token']+112*scale else 'row'
         return sid,op
 
     def motion(self,event):
@@ -315,7 +318,7 @@ class AccountCanvas(ctk.CTkFrame):
         if op=='enter': self.app.account_action(sid)
         elif op=='delete': self.app.account_action(sid,True)
         elif op=='pin': self.app.toggle_pin(sid)
-        elif op=='token': self.app.check_tokens((sid,))
+        elif op=='token' and self.rows[self.index[sid]].get('source')!='steam': self.app.check_tokens((sid,))
         elif op=='row': self.app.toggle_account_selection(sid)
 
     def focus_row(self,delta):
