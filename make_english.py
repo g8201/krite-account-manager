@@ -3,6 +3,17 @@ import ast
 from pathlib import Path
 
 TRANSLATIONS = {
+    'Несколько аккаунтов — один пакет': 'Multiple accounts in one batch',
+    'Список токенов': 'Token list',
+    'Вставьте список токенов\nчерез кнопку или Ctrl+V': 'Paste your token list\nusing the button or Ctrl+V',
+    'Здесь появится результат сохранения': 'Save results will appear here',
+    'Каждый токен с новой строки': 'One token per line',
+    'Режим сохранения': 'Save mode',
+    'Steam останется закрытым': 'Keep Steam closed',
+    'Последний аккаунт из пакета': 'Last account in the batch',
+    'Перед сохранением пакета\nоткрытый Steam будет закрыт.': 'Running Steam will close\nbefore the batch is saved.',
+    'Результат загрузки': 'Import result',
+    'До 1000 токенов · 4 МБ': 'Up to 1000 tokens · 4 MB',
     'Войдите через Steam': 'Sign in through Steam',
     'Удалить аккаунтов: ': 'Delete accounts: ',
     'Steam закроется. Выбранные аккаунты и их токены\nбудут удалены из Krite. Игры и сохранения останутся.': 'Steam will close. Selected accounts and their tokens\nwill be removed from Krite. Games and saves will remain.',
