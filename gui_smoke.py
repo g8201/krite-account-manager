@@ -228,12 +228,13 @@ def check():
             w, h = root.strip_mask.size
             return tuple(root.tk.call(str(root.strip_photo), 'get', w * i // 4, h // 2) for i in (1, 2, 3))
         start_color = strip_colors()
-        wave = root.wave_offset
+        lights = {root.light_level}
         end = time.monotonic() + .2
         while time.monotonic() < end:
             root.update()
             time.sleep(.01)
-        assert root.wave_offset != wave
+            lights.add(root.light_level)
+        assert len(lights)>1
         assert strip_colors() != start_color, 'Notification gradient did not animate'
         from app import LOGIN_PROMPT
         root.set_status(LOGIN_PROMPT, 'pending')
@@ -415,8 +416,8 @@ def check():
         assert 'можно выбрать' not in root.status.cget('text')
         assert root.status.cget('anchor') == 'w'
         assert root.status.winfo_x() > root.status_led.winfo_x() + root.status_led.winfo_width()
-        assert root.status.winfo_x() + root.status.winfo_width() < root.version_chip.winfo_x()
-        assert root.version_chip.cget('text').startswith('v')
+        assert root.status.winfo_x() + root.status.winfo_width() <= root.status_panel.winfo_width()
+        assert root.tabs.version.cget('text').startswith('v')
         led_center = root.status_led.winfo_y() + root.status_led.winfo_height() / 2
         assert abs(led_center - root.status_panel.winfo_height() / 2) < 1.1
         assert root.brand_icon.cget('image') is not None

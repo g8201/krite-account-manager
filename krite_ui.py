@@ -1,10 +1,12 @@
-"""Presentation primitives for Krite's Nova workspace.
+"""Presentation primitives for Krite's Violet workspace.
 
-No application actions or persistent state are owned by this module.
+The sidebar only handles local navigation and the public repository link.
 """
 from functools import lru_cache
-from math import exp
-from PIL import Image, ImageDraw, ImageFilter, ImageChops
+from math import exp, sin
+import tkinter as tk
+import webbrowser
+from PIL import ImageTk, Image, ImageDraw, ImageFilter
 import customtkinter as ctk
 
 
@@ -21,7 +23,13 @@ def glyph(kind, ink='#e9e5f5'):
         d.line([(x*4,y*4) for x,y in pts], ink, 7, joint='curve')
     def circle(x,y,r):
         d.ellipse(((x-r)*4,(y-r)*4,(x+r)*4,(y+r)*4), outline=ink, width=7)
-    if kind == 'person':
+    if kind == 'branch':
+        circle(6,5,2.5)
+        circle(6,19,2.5)
+        circle(18,5,2.5)
+        line((6,8),(6,16))
+        line((18,8),(18,10),(16,12),(10,12),(6,16))
+    elif kind == 'person':
         circle(12, 7, 4)
         d.arc((12, 52, 84, 105), 180, 360, ink, 7)
     elif kind == 'folder':
@@ -56,98 +64,205 @@ def glyph(kind, ink='#e9e5f5'):
     return ctk.CTkImage(im, im, size=(17,17))
 
 
-@lru_cache(maxsize=1)
-def aurora():
-    """Static translucent-looking light field; no render loop or network."""
-    w,h = 900,200
-    im = Image.new('RGB',(w,h),'#1c1929')
-    overlay = Image.new('RGB',(w,h))
-    d = ImageDraw.Draw(overlay)
-    d.ellipse((80,-200,730,165), fill='#3f2361')
-    d.ellipse((360,58,1050,270), fill='#17354f')
-    im = ImageChops.add(im,overlay.filter(ImageFilter.GaussianBlur(92)))
-    d = ImageDraw.Draw(im,'RGBA')
-    for i in range(6):
-        d.ellipse((220+i*37,-180+i*13,1010+i*26,260+i*16),
-                  outline=(162,130,255,18-i*2),width=2)
-    fade=Image.new('L',(w,h))
-    fade.putdata([round(255*min(1,x/150,(w-1-x)/150,y/45,(h-1-y)/45)**1.6)
-                  for y in range(h) for x in range(w)])
-    return Image.composite(im,Image.new('RGB',(w,h),'#1c1929'),fade)
+def mix(first, last, t):
+    return '#' + ''.join(f'{round(a+(b-a)*t):02x}' for a,b in
+                         zip(bytes.fromhex(first[1:]), bytes.fromhex(last[1:])))
+
+
+class NeonMenu(tk.Canvas):
+    """One Tk surface, with a cached violet glow that follows the selection."""
+    def __init__(self, master, font, command):
+        self.scale = s = master._get_widget_scaling()
+        super().__init__(master, width=round(218*s), height=round(188*s), bd=0,
+                         highlightthickness=0, bg='#191724', takefocus=True)
+        self.command = command
+        self.font = (font, -round(13*s), 'bold')
+        self.items = []
+        self.hover = None
+        self.index = 0
+        self.position = self.clock = 0.
+        self.level = -1
+        self.frames = self._frames()
+        self.hover_glow = self.create_image(0,0,image=self.halo,anchor='nw',state='hidden')
+        self.pill = self.create_image(0,0,image=self.frames[0],anchor='nw')
+        self.bind('<Motion>', self.motion)
+        self.bind('<Leave>', lambda _: self.highlight(None))
+        self.bind('<Button-1>', self.click)
+        self.bind('<Up>', lambda _: self.move_by(-1))
+        self.bind('<Down>', lambda _: self.move_by(1))
+        self.bind('<FocusIn>',lambda _: self.itemconfigure(self.focus_mark,state='normal'))
+        self.bind('<FocusOut>',lambda _: self.itemconfigure(self.focus_mark,state='hidden'))
+        self.focus_mark = self.create_text(10*s,40*s,text='›',fill='#efe4ff',font=self.font,state='hidden')
+
+    def _frames(self):
+        # Supersample the small illuminated border once, never during animation.
+        s = self.scale
+        w,h = round(218*s),round(80*s)
+        u = 3*s
+        mask = Image.new('L',(w*3,h*3))
+        ImageDraw.Draw(mask).rounded_rectangle((16*u,17*u,202*u,63*u),14*u,fill=255)
+        edge = Image.new('L',mask.size)
+        ImageDraw.Draw(edge).rounded_rectangle((16*u,17*u,202*u,63*u),14*u,
+                                                outline=255,width=max(2,round(1.25*u)))
+        glow = mask.filter(ImageFilter.GaussianBlur(u*7))
+        tight = mask.filter(ImageFilter.GaussianBlur(u*2.8))
+        def render(bright):
+            im = Image.new('RGB',mask.size,'#191724')
+            im.paste('#7c32fb' if bright else '#47267b',mask=glow)
+            im.paste('#b574ff' if bright else '#7938d5',mask=tight)
+            im.paste('#543193' if bright else '#3a265e',mask=mask)
+            im.paste('#efdfff' if bright else '#af7aff',mask=edge)
+            return im.resize((w,h),Image.Resampling.LANCZOS)
+        low, high = render(False),render(True)
+        shade = Image.new('RGB',low.size,'#191724')
+        self.halo = ImageTk.PhotoImage(Image.blend(shade,low,.45),master=self)
+        return [ImageTk.PhotoImage(Image.blend(low,high,i/23),master=self) for i in range(24)]
+
+    def add(self,name):
+        i = len(self.items)
+        s = self.scale
+        y = (40+54*i)*s
+        photo = glyph(('person','upload','folder')[i],'#e1d1ff').create_scaled_photo_image(s,'dark')
+        self.create_image(39*s,y,image=photo)
+        text = self.create_text(58*s,y,text=name,font=self.font,fill='#b9afce',anchor='w')
+        self.items.append((name, photo, text, 0.))
+
+    def hit(self,event):
+        x,y = event.x/self.scale,event.y/self.scale
+        i = round((y-40)/54)
+        if 0<=i<len(self.items) and 16<=x<=202 and abs(y-40-54*i)<=23:
+            return i
+
+    def motion(self,event):
+        self.highlight(self.hit(event))
+
+    def highlight(self,i):
+        if self.hover != i:
+            self.hover = i
+            self.configure(cursor='hand2' if i is not None else '')
+            self.update_hover()
+
+    def update_hover(self):
+        if self.hover is None or self.hover == self.index:
+            self.itemconfigure(self.hover_glow,state='hidden')
+        else:
+            self.coords(self.hover_glow,0,round(self.hover*54*self.scale))
+            self.itemconfigure(self.hover_glow,state='normal')
+
+    def click(self,event):
+        i = self.hit(event)
+        if i is not None:
+            self.command(self.items[i][0])
+
+    def move_by(self,delta):
+        self.command(self.items[(self.index+delta)%len(self.items)][0])
+        self.focus_set()
+        return 'break'
+
+    def step(self,dt):
+        self.clock += dt
+        if self.position != self.index:
+            self.position += (self.index-self.position)*(1-exp(-25*dt))
+            if abs(self.position-self.index)<.002:
+                self.position = self.index
+            y = round(54*self.position*self.scale)
+            self.coords(self.pill,0,y)
+            self.coords(self.focus_mark,10*self.scale,y+40*self.scale)
+        level = round(11.5*(1+sin(self.clock*2.2)))
+        if level != self.level:
+            self.level = level
+            self.itemconfigure(self.pill,image=self.frames[level])
+        for i,(name,photo,text,value) in enumerate(self.items):
+            goal = 1. if i==self.index else .86 if i==self.hover else 0.
+            if value == goal:
+                continue
+            value += (goal-value)*(1-exp(-22*dt))
+            if abs(value-goal)<.005:
+                value = goal
+            self.itemconfigure(text,fill=mix('#b9afce','#ffffff',value))
+            self.coords(text,(58+3*value)*self.scale,(40+54*i)*self.scale)
+            self.items[i] = name,photo,text,value
 
 
 class Navigation(ctk.CTkFrame):
-    """Persistent workspace pages and an animated sidebar selection indicator."""
-    def __init__(self, owner):
-        super().__init__(owner, fg_color='transparent', corner_radius=0)
+    """Violet sidebar. Keep the outgoing page painted until its replacement is ready."""
+    def __init__(self, owner, repository, english=False):
+        super().__init__(owner, fg_color=owner.BG, corner_radius=0)
         self.owner = owner
-        self.pages, self.buttons = {}, {}
+        self.pages = {}
         self.active = None
         self.columnconfigure(1, weight=1)
         self.rowconfigure(0, weight=1)
-        self.bar = ctk.CTkFrame(self, width=208, fg_color='#171624', corner_radius=18,
-                               border_width=1, border_color='#343044')
-        self.bar.grid(row=0, column=0, sticky='ns', padx=(0,14))
-        self.bar.grid_propagate(False)
-        self.bar.columnconfigure(0, weight=1)
-        self.body = ctk.CTkFrame(self, fg_color='transparent', corner_radius=0)
-        self.body.grid(row=0,column=1,sticky='nsew')
-        self.body.rowconfigure(0,weight=1)
-        self.body.columnconfigure(0,weight=1)
-        self.rail = ctk.CTkFrame(self.bar,width=3,height=29,corner_radius=2,fg_color='#bf9dff')
-        self.marker_y = self.marker_target = 19.
-        self.rail.place(x=7,y=self.marker_y)
-        self.footer = ctk.CTkFrame(self.bar,fg_color='#211e31',corner_radius=13,
-                                   border_color='#39334d',border_width=1)
-        self.footer.place(relx=.5,rely=1,anchor='s',relwidth=.87,y=-14)
-        self.version = ctk.CTkLabel(self.footer,text='',text_color='#a8a0c0',
-                                     font=ctk.CTkFont(owner.display_font,11))
-        self.version.pack(padx=9,pady=8)
-        self.rail.lift()
+        font = owner.display_font
+        self.bar = bar = ctk.CTkFrame(self, width=218, fg_color='#191724', corner_radius=0)
+        bar.grid(row=0, column=0, sticky='ns')
+        bar.grid_propagate(False)
+        bar.columnconfigure(0, weight=1)
+        bar.rowconfigure(5, weight=1)
+        self.body = ctk.CTkFrame(self, fg_color=owner.BG, corner_radius=0)
+        self.body.grid(row=0, column=1, sticky='nsew', padx=(22,18), pady=(18,8))
+        self.body.grid_propagate(False)
+        self.body.rowconfigure(0, weight=1)
+        self.body.columnconfigure(0, weight=1)
+
+        self.brand_icon = ctk.CTkLabel(bar, text='', image=owner.app_icon_image, width=46, height=46)
+        self.brand_icon.grid(row=0, column=0, sticky='w', padx=20, pady=(23,24))
+        wordmark = ctk.CTkFrame(bar, fg_color='transparent')
+        wordmark.grid(row=0, column=0, sticky='w', padx=(78,0))
+        ctk.CTkLabel(wordmark, text='Krite', height=29, text_color='#faf7ff',
+                     font=ctk.CTkFont(font,24,'bold')).pack(anchor='w')
+        self.version = ctk.CTkLabel(wordmark, text='', height=16, text_color='#b4a8cf',
+                                    font=ctk.CTkFont(font,11))
+        self.version.pack(anchor='w')
+        ctk.CTkLabel(bar, text='M E N U' if english else 'М Е Н Ю', height=20,
+                     text_color='#a198b6',font=ctk.CTkFont(font,10,'bold')).grid(
+                     row=1,column=0,sticky='w',padx=24,pady=(4,7))
+        self.menu = NeonMenu(bar,font,self.set)
+        self.menu.grid(row=2,column=0,sticky='ew')
+        self.session = ctk.CTkFrame(bar, fg_color='#252133', corner_radius=14,
+                                    border_width=1,border_color='#383248',height=60,width=190)
+        self.session.grid(row=6, column=0, sticky='ew', padx=14, pady=(8,14))
+        self.session.pack_propagate(False)
+        self.github = ctk.CTkButton(bar, text='GitHub', image=glyph('branch','#ddd1fa'),
+                     height=39, corner_radius=11, font=ctk.CTkFont(font,13,'bold'),
+                     text_color='#ede7ff',fg_color='#302940', hover_color='#43385c',
+                     command=lambda: webbrowser.open_new_tab('https://github.com/' + repository))
+        self.github.grid(row=7, column=0, sticky='ew', padx=14, pady=(0,5))
 
     def add(self, name):
         i = len(self.pages)
-        key = ('person','upload','folder')[i]
-        page = ctk.CTkFrame(self.body, fg_color='transparent', corner_radius=0)
+        page = ctk.CTkFrame(self.body, fg_color=self.owner.BG, corner_radius=0)
         self.pages[name] = page
-        button = ctk.CTkButton(self.bar, text=name, height=43, width=181, corner_radius=11,
-                               image=glyph(key,'#b6a9d2'), compound='left', anchor='w',
-                               border_spacing=9, font=ctk.CTkFont(self.owner.display_font,12,'bold'),
-                               fg_color='transparent',text_color=self.owner.MUTED,
-                               hover_color='#2b273c', command=lambda: self.set(name))
-        button.grid(row=i,column=0,sticky='ew',padx=(13,10),pady=(12 if i == 0 else 5,0))
-        self.buttons[name] = button
+        self.menu.add(name)
+        self.owner.bind(f'<Alt-KeyPress-{i+1}>',lambda _: self.set(name),add='+')
         if self.active is None:
             self.set(name)
-        self.rail.lift()
+            self.step(1.)
         return page
 
     def set(self, name):
         if name == self.active:
             return
-        if name not in self.pages:
-            raise KeyError(name)
-        if self.active is not None:
-            self.pages[self.active].grid_forget()
-            self.buttons[self.active].configure(fg_color='transparent',text_color=self.owner.MUTED)
+        page = self.pages[name]
+        previous = self.active
         self.active = name
-        self.buttons[name].configure(fg_color='#403353',text_color='#f8f2ff')
-        i = tuple(self.pages).index(name)
-        self.marker_target = 19+48*i
-        self.pages[name].grid(row=0,column=0,sticky='nsew')
-        self.rail.lift()
+        self.menu.index = tuple(self.pages).index(name)
+        self.menu.update_hover()
+        # Map the incoming widgets behind the old page. Only then change the
+        # stacking order and unmap the old controls to exclude them from Tab.
+        if previous is not None:
+            page.lower(self.pages[previous])
+        page.grid(row=0,column=0,sticky='nsew')
+        if previous is not None:
+            self.owner.focus_set()
+            page.update_idletasks()
+            page.lift()
+            self.pages[previous].grid_remove()
         if hasattr(self,'on_change'):
             self.on_change()
 
     def step(self,dt):
-        delta = self.marker_target - self.marker_y
-        if abs(delta) < .15:
-            if delta:
-                self.marker_y = self.marker_target
-                self.rail.place_configure(y=self.marker_y)
-            return
-        self.marker_y += delta*(1-exp(-20*dt))
-        self.rail.place_configure(y=self.marker_y)
+        self.menu.step(dt)
 
     def get(self):
         return self.active

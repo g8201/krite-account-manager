@@ -1284,15 +1284,15 @@ def pin_image(filled):
 
 class App(ctk.CTk):
     LANGUAGE_UI = LANGUAGE
-    BG = '#100f19'
-    CARD = '#201e2d'
-    ACTIVE_CARD = '#282b3d'
+    BG = '#100f18'
+    CARD = '#1d1b2a'
+    ACTIVE_CARD = '#29223a'
     CARD_HOVER = '#302b42'
-    EDGE = '#39354a'
-    ACCENT = '#a990ff'
+    EDGE = '#332f46'
+    ACCENT = '#b995ff'
     GLOW = '#72dbce'
     TEXT = '#f3effa'
-    MUTED = '#aaa4bd'
+    MUTED = '#afa8c4'
 
     def __init__(self):
         gc.disable()
@@ -1387,51 +1387,42 @@ class App(ctk.CTk):
             self.iconbitmap(default=str(icon))
         self.columnconfigure(0, weight=1)
         self.rowconfigure(1, weight=1)
-        header = ctk.CTkFrame(self, height=74, corner_radius=18, fg_color='#1c1929', border_width=1, border_color='#383249')
-        self.header_panel = header
-        header.grid(row=0, column=0, sticky='ew', padx=18, pady=(14, 12))
-        header.grid_propagate(False)
-        header.columnconfigure(2, weight=1)
-        brand = decode_avatar((asset_root / 'assets' / 'brand.png').read_bytes())
-        self.brand_image = ctk.CTkImage(brand, brand, size=(42, 42))
         with Image.open(icon) as source:
-            app_icon = source.convert('RGBA').copy()
-        self.app_icon_image = ctk.CTkImage(app_icon, app_icon, size=(42, 42))
-        self.brand_icon = ctk.CTkLabel(header, text='', image=self.app_icon_image, width=42, height=42)
-        self.brand_icon.grid(row=0, column=0, rowspan=2, padx=(15, 12), pady=12)
-        ctk.CTkLabel(header, text='Krite', anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 23, 'bold')).grid(row=0, column=1, sticky='sw', pady=(8, 0))
-        ctk.CTkLabel(header, text='Account Manager', anchor='w', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 11)).grid(row=1, column=1, sticky='nw', pady=(0, 11))
-        session_box = ctk.CTkFrame(header, fg_color='#2c283b', corner_radius=12, border_width=1, border_color='#453c55')
-        session_box.grid(row=0, column=3, rowspan=2, padx=8, pady=15, sticky='e')
+            app_icon = source.convert('RGBA')
+        self.app_icon_image = ctk.CTkImage(app_icon, app_icon, size=(46, 46))
+        self.brand_image = self.app_icon_image
+        self.tabs = Navigation(self, REPOSITORY, english=LANGUAGE == 'en')
+        self.tabs.grid(row=1, column=0, sticky='nsew')
+        self.tabs.version.configure(text='v' + VERSION)
+        self.brand_icon = self.tabs.brand_icon
+        self.header_panel = self.tabs.bar
+        session_box = self.tabs.session
         self.current_avatar = ctk.CTkLabel(session_box, text='—', width=32, height=32, corner_radius=9, fg_color='#3c314e', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 15, 'bold'))
-        self.current_avatar.pack(side='left', padx=(8, 9), pady=6)
+        self.current_avatar.pack(side='left', padx=(12, 10), pady=6)
         session_text = ctk.CTkFrame(session_box, fg_color='transparent')
-        session_text.pack(side='left', padx=(0, 12), pady=5)
+        session_text.pack(side='left', fill='x', expand=True, padx=(0, 10), pady=5)
         self.session_dot = ctk.CTkLabel(session_text, text='Current account', height=14, anchor='w', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 10))
         self.session_dot.pack(fill='x')
-        self.current_account = ctk.CTkLabel(session_text, text='Steam is not running', width=142, height=18, anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 12, 'bold'))
+        self.current_account = ctk.CTkLabel(session_text, text='Steam is not running', width=114, height=18, anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 12, 'bold'))
         self.current_account.pack(fill='x')
-        self.add_button = ctk.CTkButton(header, text='+  Add account', width=160, height=40, corner_radius=12, fg_color='#8666db', hover_color='#a38aee', font=ctk.CTkFont(self.display_font, 12, 'bold'), command=self.toggle_tokenbar)
-        self.add_button.grid(row=0, column=4, rowspan=2, padx=(3, 13))
-        self.tabs = Navigation(self)
-        self.tabs.grid(row=1, column=0, sticky='nsew', padx=18, pady=(0, 10))
-        self.tabs.version.configure(text='Krite  ·  v' + VERSION)
         accounts_tab = self.tabs.add('Accounts')
         accounts_tab.columnconfigure(0, weight=1)
         accounts_tab.rowconfigure(3, weight=1)
         bulk_tab = self.tabs.add('Bulk import')
         self.build_bulk_tab(bulk_tab)
         self.build_groups_tab(self.tabs.add('Groups'))
-        self.update_button = ctk.CTkButton(self.tabs.bar, text='Check for updates', image=glyph('down', '#b4f4e6'), compound='left', anchor='w', font=ctk.CTkFont(self.display_font, 11, 'bold'), height=40, corner_radius=12, fg_color='#28514e', text_color='#d5fff3', hover_color='#38706a', border_width=1, border_color='#54877d', command=self.update_action)
-        self.update_button.place(relx=0.5, rely=1, y=-60, anchor='s', relwidth=0.88)
+        self.update_button = ctk.CTkButton(self.tabs.bar, text='Check for updates', image=glyph('down', '#bbaad8'), compound='left', width=184, font=ctk.CTkFont(self.display_font, 11, 'bold'), height=36, corner_radius=11, fg_color='transparent', text_color='#c4bad8', hover_color='#312a42', command=self.update_action)
+        self.update_button.grid(row=8, column=0, sticky='ew', padx=14, pady=(0, 14))
         tools = ctk.CTkFrame(accounts_tab, fg_color='transparent', corner_radius=0)
         self.tools_panel = tools
         tools.grid(row=0, column=0, sticky='ew', pady=(0, 9))
         tools.columnconfigure(0, weight=1)
         title = ctk.CTkLabel(tools, text='Accounts', anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 25, 'bold'))
-        title.grid(row=0, column=0, sticky='w', padx=(3, 8))
+        title.grid(row=0, column=0, sticky='w', padx=(2, 8))
         metrics = ctk.CTkFrame(tools, fg_color='transparent')
-        metrics.grid(row=0, column=1, sticky='e')
+        metrics.grid(row=1, column=0, sticky='w', padx=3, pady=(2, 4))
+        self.add_button = ctk.CTkButton(tools, text='+  Add account', width=175, height=43, corner_radius=13, fg_color='#c5aaff', hover_color='#d6c3ff', text_color='#231736', font=ctk.CTkFont(self.display_font, 13, 'bold'), command=self.toggle_tokenbar)
+        self.add_button.grid(row=0, column=1, rowspan=2, sticky='e', padx=(3, 2))
         self.total_metric = self.make_metric(metrics, 'Accounts', '#c8b5ff', 0)
         self.pin_metric = self.make_metric(metrics, 'Pinned', '#e9bd94', 1)
         self.group_metric = self.make_metric(metrics, 'Groups', '#8de8db', 2)
@@ -1475,17 +1466,17 @@ class App(ctk.CTk):
         self.enter.grid(row=0, column=2, padx=(0, 12))
         ctk.CTkButton(self.token_bar, text='×', width=32, height=32, corner_radius=10, fg_color='#2c293d', hover_color='#49405b', command=self.toggle_tokenbar).grid(row=0, column=3, padx=(0, 12))
         self.token_bar.place_forget()
-        self.status_panel = ctk.CTkFrame(self, corner_radius=17, fg_color='#1c1929', border_width=1, border_color='#383249')
-        self.status_panel.grid(row=3, column=0, sticky='ew', padx=18, pady=(0, 12))
+        self.status_panel = ctk.CTkFrame(self, corner_radius=0, fg_color='#191724')
+        self.status_panel.grid(row=3, column=0, sticky='ew')
         self.status_panel.columnconfigure(1, weight=1)
         scale = self.status_panel._get_widget_scaling()
-        self.status_led = tk.Canvas(self.status_panel, width=round(66 * scale), height=round(7 * scale), highlightthickness=0, bd=0, bg='#1c1929')
-        self.status_led.grid(row=0, column=0, padx=(round(18 * scale), round(14 * scale)))
-        self.status_led.create_image(0, 0, anchor='nw', tags='wave')
-        self.prepare_wave(self.GLOW, '#1c1929')
+        self.status_led = tk.Canvas(self.status_panel, width=round(24 * scale), height=round(24 * scale), highlightthickness=0, bd=0, bg='#191724')
+        self.status_led.grid(row=0, column=0, padx=(round(18 * scale), round(6 * scale)))
+        for radius in (11, 8, 5, 3):
+            self.status_led.create_oval(*[v * scale for v in (12 - radius, 12 - radius, 12 + radius, 12 + radius)], outline='', tags='light')
+        self.prepare_light(self.ACCENT, '#191724')
         self.status = ctk.CTkLabel(self.status_panel, text='Ready', text_color=self.TEXT, anchor='w', justify='left', wraplength=560, font=ctk.CTkFont(self.display_font, 12, 'bold'), height=24)
         self.status.grid(row=0, column=1, sticky='ew', pady=7)
-        self.version_chip = ctk.CTkLabel(self.status_panel, text='v' + VERSION, width=76, height=24, corner_radius=12, fg_color='#2d293d', text_color='#c0b7d7', font=ctk.CTkFont(self.display_font, 12, 'bold'))
         self.status_panel.columnconfigure(2, minsize=12)
         self.status_kind = 'neutral'
         self.shown_rows = []
@@ -1514,9 +1505,17 @@ class App(ctk.CTk):
             self.reveal_job = self.after(16, self.reveal_workspace)
             return
         self.reveal_job = None
-        self.deiconify()
-        self.account_list.invalidate()
-        self.after_idle(self.sync_viewport)
+        hidden = sys.platform == 'win32'
+        if hidden:
+            self.attributes('-alpha', 0.0)
+        try:
+            self.deiconify()
+            self.update_idletasks()
+            self.sync_viewport()
+            self.update_idletasks()
+        finally:
+            if hidden:
+                self.attributes('-alpha', 1.0)
 
     def update_session_picture(self):
         sid = self.active_sid
@@ -1546,11 +1545,11 @@ class App(ctk.CTk):
         return initial_color(sid)
 
     def make_metric(self, parent, title, color, index):
-        card = ctk.CTkFrame(parent, fg_color='#211e30', corner_radius=12, border_width=1, border_color='#3a324a')
-        card.grid(row=0, column=index, padx=(5, 0), sticky='e')
-        value = ctk.CTkLabel(card, text='0', anchor='w', text_color=color, font=ctk.CTkFont(self.display_font, 20, 'bold'), height=25)
-        value.pack(anchor='w', padx=12, pady=(5, 0))
-        ctk.CTkLabel(card, text=title, anchor='w', text_color=self.MUTED, height=17, font=ctk.CTkFont(self.display_font, 10)).pack(anchor='w', padx=12, pady=(0, 7))
+        card = ctk.CTkFrame(parent, fg_color='transparent', corner_radius=0)
+        card.grid(row=0, column=index, padx=(0, 17), sticky='w')
+        ctk.CTkLabel(card, text=title, anchor='w', text_color=self.MUTED, height=19, font=ctk.CTkFont(self.display_font, 12)).pack(side='left')
+        value = ctk.CTkLabel(card, text='0', anchor='w', text_color=color, font=ctk.CTkFont(self.display_font, 12, 'bold'), height=19)
+        value.pack(side='left', padx=(6, 0))
         return value
 
     def refresh_metrics(self):
@@ -2468,39 +2467,24 @@ class App(ctk.CTk):
         elif self.motion_timer is not None:
             self.finish_pin()
         if not moving:
-            self.draw_wave(now)
+            self.draw_light(now)
         self.animation_next += 1 / 60
         if self.animation_next < time.perf_counter() - 1 / 60:
             self.animation_next = time.perf_counter()
         self.animation_job = self.after(max(1, math.ceil((self.animation_next - time.perf_counter()) * 1000)), self.animate)
 
-    def prepare_wave(self, color, background):
-        from PIL import ImageTk
-        w, h = (int(self.status_led['width']), int(self.status_led['height']))
-        self.wave_bg = background
+    def prepare_light(self, color, background):
         self.status_led.configure(bg=background)
-        self.wave = Image.new('RGB', (2 * w, 1))
-        for x in range(2 * w):
-            intensity = (0.5 - 0.5 * math.cos(2 * math.pi * x / w)) ** 2
-            shade = self.blend(self.blend(background, color, 0.28), color, intensity)
-            self.wave.putpixel((x, 0), tuple(bytes.fromhex(shade[1:])))
-        self.wave = self.wave.resize((2 * w, h))
-        mask = Image.new('L', (4 * w, 4 * h))
-        ImageDraw.Draw(mask).rounded_rectangle((0, 0, 4 * w - 1, 4 * h - 1), radius=2 * h, fill=255)
-        self.wave_mask = mask.resize((w, h), Image.Resampling.LANCZOS)
-        self.wave_photo = ImageTk.PhotoImage(Image.new('RGB', (w, h), background))
-        self.status_led.itemconfigure('wave', image=self.wave_photo)
-        self.wave_offset = None
+        self.light_palette = [[self.blend(background, color, min(1.0, a * (0.62 + i / 48))) for a in (0.1, 0.23, 0.48, 1.35)] for i in range(24)]
+        self.light_level = None
+        self.draw_light(time.perf_counter())
 
-    def draw_wave(self, now):
-        w, h = self.wave_mask.size
-        offset = int(-now * w / (1.1 if self.status_kind == 'progress' or self.update_downloading else 3.2)) % w
-        if offset == self.wave_offset:
-            return
-        self.wave_offset = offset
-        frame = Image.new('RGB', (w, h), self.wave_bg)
-        frame.paste(self.wave.crop((offset, 0, offset + w, h)), (0, 0), self.wave_mask)
-        self.wave_photo.paste(frame)
+    def draw_light(self, now):
+        level = round(11.5 * (1 + math.sin(now * 2.2)))
+        if level != self.light_level:
+            self.light_level = level
+            for item, shade in zip(self.status_led.find_withtag('light'), self.light_palette[level]):
+                self.status_led.itemconfigure(item, fill=shade)
 
     def set_status(self, text, kind='neutral', account_sid=None, context=None):
         self.toast_context = context
@@ -2517,8 +2501,7 @@ class App(ctk.CTk):
         self.status.configure(text=text, text_color=color)
         background = self.blend(self.CARD, color, 0.05)
         self.status_panel.configure(fg_color=background)
-        self.prepare_wave(color, background)
-        self.draw_wave(time.perf_counter())
+        self.prepare_light(color, background)
         self.status_panel.configure(border_color=self.blend(self.EDGE, color, 0.4))
         if kind in ('progress', 'success', 'error', 'invalid', 'pending'):
             try:
