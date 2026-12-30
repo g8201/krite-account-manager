@@ -127,15 +127,15 @@ class GroupPicker(ctk.CTkFrame):
         self.ink=style.get('dropdown_text_color','#f3effa')
         fg=style.get('fg_color','#2c283c')
         font=style.get('font',None)
-        super().__init__(parent,width=width,height=height,corner_radius=style.get('corner_radius',11),fg_color=fg)
+        super().__init__(parent,width=width,height=height,corner_radius=0,fg_color='transparent')
         self.columnconfigure(0,weight=1);self.rowconfigure(0,weight=1)
         self.grid_propagate(False)
-        self.face=ctk.CTkButton(self,text=self.value,anchor='w',height=height,width=width,corner_radius=10,
+        self.face=ctk.CTkButton(self,text=self.value,anchor='w',height=height,width=width,corner_radius=style.get('corner_radius',11),
                                border_width=1,border_color='#514260',fg_color=fg,
                                hover_color=style.get('button_hover_color','#49375f'),text_color=self.ink,
                                command=self.open,**({'font':font} if font else {}))
         self.face.grid(row=0,column=0,sticky='nsew')
-        self.arrow=ctk.CTkLabel(self,text='⌄',width=22,height=22,text_color='#d7c5f4',fg_color='transparent')
+        self.arrow=ctk.CTkLabel(self,text='⌄',width=22,height=22,text_color='#d7c5f4',fg_color=fg)
         self.arrow.place(relx=1,rely=.5,x=-14,anchor='center')
         self.arrow.bind('<Button-1>',lambda _:self.open())
         self.face.bind('<KeyPress-Down>',lambda _:self.open())

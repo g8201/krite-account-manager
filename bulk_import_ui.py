@@ -73,11 +73,12 @@ class BulkImportPanel(ctk.CTkFrame):
                                 border_width=1, border_color='#3a3149')
             card.grid(row=row, column=0, sticky='ew', padx=12, pady=(0, 8))
             card.columnconfigure(0, weight=1)
-            radio = ctk.CTkRadioButton(card, text=text[key], variable=mode, value=key,
-                height=22, radiobutton_width=18, radiobutton_height=18, border_width_checked=5,
-                border_width_unchecked=2, fg_color='#ba9bea', hover_color='#d1b3ff',
-                border_color='#71617f', text_color='#f0e7fc', font=ctk.CTkFont(font, 12, 'bold'))
-            radio.grid(row=0, column=0, sticky='ew', padx=12, pady=(6, 0))
+            radio = ctk.CTkButton(card, text=text[key], anchor='w', height=30,
+                image=glyph('check'), compound='left', border_spacing=8,
+                fg_color='transparent', hover_color='#3c2f50', corner_radius=8,
+                text_color='#f0e7fc',font=ctk.CTkFont(font,12,'bold'),
+                command=lambda value=key: mode.set(value))
+            radio.grid(row=0,column=0,sticky='ew',padx=7,pady=(5,0))
             description = ctk.CTkLabel(card, text=text[key + '_hint'], anchor='w', justify='left',
                 text_color='#ab9dbd', font=ctk.CTkFont(font, 10), height=18)
             description.grid(row=1, column=0, sticky='ew', padx=(38, 10), pady=(2, 6))
@@ -138,6 +139,9 @@ class BulkImportPanel(ctk.CTkFrame):
             selected = key == self.mode.get()
             card.configure(fg_color='#32263f' if selected else '#211d2b',
                            border_color='#a17cce' if selected else '#3a3149')
+            self.mode_buttons[key].configure(
+                image=glyph('check' if selected else 'enter','#dfc8ff' if selected else '#8e809f'),
+                text_color='#faf5ff' if selected else '#b9aecb')
 
     def destroy(self):
         self.mode.trace_remove('write', self._mode_trace)

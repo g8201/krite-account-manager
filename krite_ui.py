@@ -6,7 +6,7 @@ from functools import lru_cache
 from math import exp, sin
 import tkinter as tk
 import webbrowser
-from PIL import ImageTk, Image, ImageDraw, ImageFilter
+from PIL import ImageTk, Image, ImageDraw, ImageFilter, ImageChops
 import customtkinter as ctk
 
 
@@ -104,18 +104,32 @@ class NeonMenu(tk.Canvas):
         edge = Image.new('L',mask.size)
         ImageDraw.Draw(edge).rounded_rectangle((16*u,17*u,202*u,63*u),14*u,
                                                 outline=255,width=max(2,round(1.25*u)))
-        glow = mask.filter(ImageFilter.GaussianBlur(u*7))
-        tight = mask.filter(ImageFilter.GaussianBlur(u*2.8))
+        glow = mask.filter(ImageFilter.GaussianBlur(u*5))
+        tight = mask.filter(ImageFilter.GaussianBlur(u*2.4))
+        # Transparent sprites can overlap while moving. An opaque rectangular
+        # backing would cover the adjacent halo and produce a straight seam.
+        fade = Image.new('L',mask.size,255)
+        f = ImageDraw.Draw(fade)
+        padding = max(1,round(5*u))
+        for inset in range(padding):
+            f.rectangle((inset,inset,mask.width-1-inset,mask.height-1-inset),
+                        outline=round(255*inset/padding))
         def render(bright):
-            im = Image.new('RGB',mask.size,'#191724')
-            im.paste('#7c32fb' if bright else '#47267b',mask=glow)
-            im.paste('#b574ff' if bright else '#7938d5',mask=tight)
-            im.paste('#543193' if bright else '#3a265e',mask=mask)
-            im.paste('#efdfff' if bright else '#af7aff',mask=edge)
+            im = Image.new('RGBA',mask.size)
+            for ink,alpha in [
+                ('#8b48ff' if bright else '#6333aa',glow.point(lambda v:round(v*.65))),
+                ('#b574ff' if bright else '#7938d5',tight),
+                ('#543193' if bright else '#3a265e',mask),
+                ('#efdfff' if bright else '#af7aff',edge)]:
+                layer = Image.new('RGBA',mask.size,ink)
+                layer.putalpha(alpha)
+                im = Image.alpha_composite(im,layer)
+            im.putalpha(ImageChops.multiply(im.getchannel('A'),fade))
             return im.resize((w,h),Image.Resampling.LANCZOS)
         low, high = render(False),render(True)
-        shade = Image.new('RGB',low.size,'#191724')
-        self.halo = ImageTk.PhotoImage(Image.blend(shade,low,.45),master=self)
+        halo = low.copy()
+        halo.putalpha(halo.getchannel('A').point(lambda v:round(v*.45)))
+        self.halo = ImageTk.PhotoImage(halo,master=self)
         return [ImageTk.PhotoImage(Image.blend(low,high,i/23),master=self) for i in range(24)]
 
     def add(self,name):

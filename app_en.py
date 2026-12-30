@@ -1421,7 +1421,7 @@ class App(ctk.CTk):
         title.grid(row=0, column=0, sticky='w', padx=(2, 8))
         metrics = ctk.CTkFrame(tools, fg_color='transparent')
         metrics.grid(row=1, column=0, sticky='w', padx=3, pady=(2, 4))
-        self.add_button = ctk.CTkButton(tools, text='+  Add account', width=175, height=43, corner_radius=13, fg_color='#c5aaff', hover_color='#d6c3ff', text_color='#231736', font=ctk.CTkFont(self.display_font, 13, 'bold'), command=self.toggle_tokenbar)
+        self.add_button = ctk.CTkButton(tools, text='Add account', image=glyph('plus', '#dfc6ff'), compound='left', width=175, height=43, corner_radius=12, fg_color='#282033', hover_color='#3b2b50', text_color='#f2e8ff', border_width=1, border_color='#8e68c3', font=ctk.CTkFont(self.display_font, 13, 'bold'), command=self.toggle_tokenbar)
         self.add_button.grid(row=0, column=1, rowspan=2, sticky='e', padx=(3, 2))
         self.total_metric = self.make_metric(metrics, 'Accounts', '#c8b5ff', 0)
         self.pin_metric = self.make_metric(metrics, 'Pinned', '#e9bd94', 1)

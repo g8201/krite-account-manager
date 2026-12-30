@@ -35,7 +35,7 @@ def check():
             assert root.group_name.winfo_viewable()
             root.tabs.set('Accounts')
             assert LANGUAGE == 'en'
-            assert root.add_button.cget('text') == '+  Add account'
+            assert root.add_button.cget('text') == 'Add account'
             assert root.enter.cget('text') == 'Sign in with token'
             root.toggle_tokenbar()
             root.update()
