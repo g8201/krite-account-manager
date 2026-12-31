@@ -2,15 +2,15 @@
 from types import SimpleNamespace
 import customtkinter as ctk
 from krite_ui import glyph
-from amethyst_ui import BG,PANEL,CARD,EDGE,ACCENT,MUTED
+from amethyst_ui import BG,PANEL,CARD,EDGE,ACCENT,MUTED,SegmentedTabs
 
 
 class BulkImportPanel(ctk.CTkFrame):
-    def __init__(self,master,*,font,text,mode,on_submit,on_shortcut):
+    def __init__(self,master,*,font,text,mode,on_submit,on_shortcut,app=None):
         super().__init__(master,fg_color=BG,corner_radius=0)
         self.columnconfigure((0,1),weight=1,uniform='bulk')
         self.rowconfigure(2,weight=1)
-        self.mode=mode;self.mode_cards={};self.mode_buttons={}
+        self.mode=mode
         heading=ctk.CTkFrame(self,fg_color='transparent')
         heading.grid(row=0,column=0,columnspan=2,sticky='ew',pady=(0,16))
         ctk.CTkLabel(heading,text=text['title'],font=(font,25,'bold'),text_color='#f5f1fc').pack(anchor='w')
@@ -20,14 +20,9 @@ class BulkImportPanel(ctk.CTkFrame):
         modes.columnconfigure((0,1),weight=1,uniform='mode')
         ctk.CTkLabel(modes,text=text['mode'],font=(font,13,'bold'),text_color='#ead5ff').grid(
             row=0,column=0,columnspan=2,sticky='w',padx=18,pady=(10,3))
-        for column,key in enumerate(('save','launch')):
-            card=ctk.CTkFrame(modes,corner_radius=12,fg_color=CARD,border_width=1,border_color=EDGE)
-            card.grid(row=1,column=column,sticky='ew',padx=(12,6) if not column else (6,12),pady=(0,12))
-            card.columnconfigure(0,weight=1)
-            button=ctk.CTkButton(card,text=text[key],height=42,corner_radius=11,
-                fg_color='transparent',hover_color='#513267',font=(font,12,'bold'),command=lambda k=key:mode.set(k))
-            button.grid(row=0,column=0,sticky='ew',padx=1,pady=1)
-            self.mode_cards[key]=card;self.mode_buttons[key]=button
+        self.mode_tabs=SegmentedTabs(modes,app,lambda i:mode.set(('save','launch')[i]),
+                                      (text['save'],text['launch']),surface=PANEL)
+        self.mode_tabs.grid(row=1,column=0,columnspan=2,sticky='ew',padx=12,pady=(3,12))
         self.editor=ctk.CTkFrame(self,fg_color=PANEL,corner_radius=18,border_width=1,border_color=EDGE)
         self.editor.grid(row=2,column=0,sticky='nsew',padx=(0,8))
         self.editor.columnconfigure((0,1),weight=1);self.editor.rowconfigure(2,weight=1)
@@ -87,10 +82,9 @@ class BulkImportPanel(ctk.CTkFrame):
         widget.bind('<<Modified>>',update,add='+')
         update()
     def _style_modes(self,*args):
-        for key,card in self.mode_cards.items():
-            selected=key==self.mode.get()
-            card.configure(fg_color='#563475' if selected else CARD,border_color='#bf87e9' if selected else EDGE)
-            self.mode_buttons[key].configure(text_color='#f5f1fc' if selected else MUTED)
+        self.mode_tabs.select(int(self.mode.get()=='launch'),notify=False)
+        self.mode_tabs.draw()
+
     def destroy(self):
         self.mode.trace_remove('write',self._mode_trace)
         super().destroy()

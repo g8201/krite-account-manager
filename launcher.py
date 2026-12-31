@@ -13,16 +13,14 @@ def restore_ui(root,state):
     root.source_tabs.position=float(state['source'])
     root.source_tabs.draw()
     root.tabs.set(tuple(root.tabs.pages)[state['page']])
-    group=state.get('group_id')
-    if group in root.group_names:root.group_filter.set(root.group_names[group])
-    elif state.get('group') in ('Без группы','Ungrouped','No group'):
-        root.group_filter.set(root.group_filter.cget('values')[1])
     root.selected_sids=set(state.get('selected',())).intersection(r['steam_id'] for r in root.account_rows)
     root.update_selection_button()
     root.render_accounts()
     if state.get('drawer'):root.toggle_tokenbar()
 
 def run():
+    from state_migration import purge_legacy_groups
+    _,cleanup_failures=purge_legacy_groups()
     language=load_language()
     state=None
     while True:
@@ -34,6 +32,10 @@ def run():
             from app import App
         root=App()
         if state:restore_ui(root,state)
+        if cleanup_failures:
+            root.set_status('Could not clean legacy metadata' if language=='en' else
+                            'Не удалось очистить старые данные','error')
+            cleanup_failures=0
         root.mainloop()
         request=getattr(root,'language_request',None)
         if not request:break

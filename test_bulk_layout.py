@@ -57,7 +57,7 @@ class BulkLayoutUI(unittest.TestCase):
                         ui.update_idletasks()
                         for widget in (panel.editor, panel.controls, panel.report, panel.submit,
                                        panel.tokens, panel.result, panel.paste,
-                                       *panel.mode_cards.values()):
+                                       panel.mode_tabs):
                             self.assertTrue(widget.winfo_viewable())
                             self.assertGreater(widget.winfo_width(), 2)
                             self.assertGreater(widget.winfo_height(), 2)
@@ -71,19 +71,18 @@ class BulkLayoutUI(unittest.TestCase):
                                                  (scale, width, height, str(widget)))
                         self.assertEqual(panel.editor.winfo_y(), panel.controls.winfo_y())
                         self.assertEqual(panel.editor.winfo_height(), panel.controls.winfo_height())
-                        self.assertLessEqual(abs(panel.mode_cards['save'].winfo_width()-
-                                         panel.mode_cards['launch'].winfo_width()),1)
+                        self.assertGreater(panel.mode_tabs.winfo_width(),100)
 
                 ctk.set_widget_scaling(1)
                 ctk.set_window_scaling(1)
                 ui.geometry('1180x760+0+0')
                 pump()
                 self.assertEqual(ui.bulk_mode.get(), 'save')
-                panel.mode_buttons['launch'].invoke()
+                panel.mode_tabs.select(1)
                 self.assertEqual(ui.bulk_mode.get(), 'launch')
-                self.assertEqual(panel.mode_cards['launch'].cget('border_color'), '#bf87e9')
+                self.assertEqual(panel.mode_tabs.index,1)
                 ui.bulk_mode.set('save')
-                self.assertEqual(panel.mode_cards['save'].cget('border_color'), '#bf87e9')
+                self.assertEqual(panel.mode_tabs.index,0)
 
                 ui.clipboard_clear()
                 ui.clipboard_append('first line\nsecond line')

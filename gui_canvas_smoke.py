@@ -99,12 +99,6 @@ def check(out=None):
             pump(120)
             assert root.avatar_images[first] is first_picture
             before=dict(view.visible)
-            root.tabs.set('Группы');pump(180)
-            root.group_name.delete(0,'end')
-            root.group_action('create');pump(100)
-            assert root.toast_title.cget('text')=='Группы',root.toast_title.cget('text')
-            assert '1–60' in root.toast_detail.cget('text')
-            assert root.toast_title.cget('text')!='Ошибка входа'
             root.set_status('Network unavailable','error')
             assert root.toast_title.cget('text') == 'Не удалось выполнить действие'
             root.dismiss_toast()
@@ -146,35 +140,8 @@ def check(out=None):
             assert root.token_open and root.token_bar.winfo_viewable()
             root.toggle_tokenbar();pump(350)
             assert not root.token_bar.winfo_ismapped()
-            # Groups already have row models and photo objects before first map.
-            groups=root.group_lists
-            before_slots=[tuple(id(slot) for slot in g.slots) for g in groups]
-            assert groups[0].rows
-            changes=[]
-            for _ in range(5):
-                started=time.perf_counter()
-                root.tabs.set('Группы');root.update_idletasks()
-                changes.append((time.perf_counter()-started)*1000)
-                assert not groups[0].canvas.winfo_children()
-                assert tuple(id(slot) for slot in groups[0].slots)==before_slots[0]
-                root.tabs.set('Аккаунты');root.update_idletasks()
-            print(f'Groups tab map: median={median(changes):.2f} ms, max={max(changes):.2f} ms; token overlay leaves viewport unchanged',flush=True)
-            assert max(changes)<90,changes
-            root.tabs.set('Группы');pump(50)
-            root.open_group(next(iter(root.group_names),None));pump(100)
-            picker=root.group_pick
-            picker.configure(values=['Group '+str(i) for i in range(30)])
-            picker.set('Group 0');picker.open();pump(70)
-            assert picker.popup and picker.popup.winfo_viewable()
-            assert picker.popup_canvas.cget('background') == root.CARD
-            picker.move(1);picker.move(1)
-            with patch.object(picker,'command') as command:
-                picker.choose(2)
-                command.assert_called_once_with('Group 2')
-            assert picker.get() == 'Group 2' and picker.popup is None
-            picker.open();pump(50);root.tabs.set('Аккаунты');pump(50)
-            assert picker.popup is None
-            root.refresh_groups_ui()
+            assert tuple(root.tabs.pages)==('Аккаунты','Массовая загрузка')
+            assert not hasattr(root,'group_filter')
             root.toggle_pin(rows[4]['steam_id']);pump(350)
             assert not view.moves
             for scale in (1,1.25,1.5,2):
@@ -202,7 +169,7 @@ def check(out=None):
                 subprocess.run(['import','-display',os.environ['DISPLAY'],'-window','root','-crop',
                                 f'{root.winfo_width()}x{root.winfo_height()}+{root.winfo_rootx()}+{root.winfo_rooty()}',out],check=True)
             launch.assert_not_called()
-            print('PASS: cold disk warm-up, cached images, zero row windows, recycling, thumb, groups error context, DPI, pin and current-row clicks',flush=True)
+            print('PASS: cold disk warm-up, cached images, zero row windows, recycling, thumb, DPI, pin and current-row clicks',flush=True)
         finally:root.close()
 
 

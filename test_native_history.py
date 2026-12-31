@@ -40,12 +40,10 @@ class NativeHistoryTests(unittest.TestCase):
             self.assertEqual(rows[NEW]['source'], 'steam')
             self.assertEqual(rows[OLD]['source'], 'steam')
             self.store.toggle_pin(NEW)
-            group = self.store.edit_group('Native')
-            self.store.assign_group(NEW, group)
             reopened = app.Accounts(self.store.root, self.store.state)
             rows = {r['steam_id']: r for r in reopened.sync()}
             self.assertTrue(rows[NEW]['pinned'])
-            self.assertEqual(rows[NEW]['group_id'], group)
+            self.assertNotIn('group_id',rows[NEW])
             self.assertEqual(self.store.path.read_bytes(), self.original)
             launch.assert_not_called()
 

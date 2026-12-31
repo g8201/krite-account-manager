@@ -6,31 +6,56 @@ from test_app import token
 from test_accounts import fixture, A, B
 
 class Groups(unittest.TestCase):
-    def test_create_assign_rename_persist_and_delete(self):
+    def test_legacy_groups_are_removed_without_account_or_steam_changes(self):
+        import json
         with fixture() as (store, registry, launch):
             store.sync()
-            gid = store.edit_group('  Моя   группа ')
-            store.assign_group(A, gid)
-            store.edit_group('Новое имя', gid)
-            fresh = app.Accounts(store.root, store.state)
-            self.assertEqual(fresh.load()['groups'][gid], 'Новое имя')
-            self.assertEqual(next(row for row in fresh.sync() if row['steam_id'] == A)['group_id'], gid)
-            store.edit_group('', gid, delete=True)
-            self.assertEqual(store.load()['accounts'][A]['group_id'], '')
-            self.assertEqual(store.load()['groups'], {})
+            original=store.load()
+            state=json.loads(json.dumps(original))
+            state['groups']={'g':'Legacy group'}
+            state['accounts'][A]['group_id']='g'
+            store.state.write_text(json.dumps(state),encoding='utf8')
+            steam=store.path.read_bytes()
+            cleaned=store.load()
+            self.assertEqual(cleaned,original)
+            self.assertNotIn('groups',json.loads(store.state.read_text('utf8')))
+            self.assertNotIn('group_id',cleaned['accounts'][A])
+            self.assertEqual(store.path.read_bytes(),steam)
+            first=store.state.read_bytes()
+            store.load()
+            self.assertEqual(store.state.read_bytes(),first)
             launch.assert_not_called()
 
-    def test_duplicate_empty_and_invalid_membership_do_not_modify_state(self):
-        with fixture() as (store, registry, launch):
+    def test_save_does_not_reintroduce_groups(self):
+        with fixture() as (store,registry,launch):
             store.sync()
-            store.edit_group('Test')
-            before = store.state.read_bytes()
-            for name in ('', 'test', 'x'*61, 'Все группы'):
-                with self.assertRaises(ValueError):
-                    store.edit_group(name)
-            with self.assertRaises(ValueError):
-                store.assign_group(A, 'missing')
-            self.assertEqual(store.state.read_bytes(), before)
+            state=store.load()
+            state['groups']={'g':'Legacy group'}
+            state['accounts'][A]['group_id']='g'
+            store.save(state)
+            self.assertNotIn('groups',store.load())
+            self.assertNotIn('group_id',store.load()['accounts'][A])
+            self.assertFalse(hasattr(store,'edit_group'))
+            self.assertFalse(hasattr(store,'assign_group'))
+
+    def test_legacy_backup_cleanup_preserves_unrelated_files(self):
+        import json,tempfile
+        from state_migration import purge_legacy_groups
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            backup=root/'SteamTokenClient'/'Backups'/'fixture'
+            backup.mkdir(parents=True)
+            history=backup/'1-accounts.json'
+            history.write_text(json.dumps({'accounts':{A:{'steam_id':A,'group_id':'g','pinned':True}},
+                'removed':[],'groups':{'g':'Test'}}),'utf8')
+            vault=backup/'2-vault.vdf'
+            vault.write_bytes(b'unchanged synthetic credential data')
+            self.assertEqual(purge_legacy_groups(root),(1,0))
+            data=json.loads(history.read_text('utf8'))
+            self.assertNotIn('groups',data)
+            self.assertEqual(data['accounts'][A],{'steam_id':A,'pinned':True})
+            self.assertEqual(vault.read_bytes(),b'unchanged synthetic credential data')
+            self.assertEqual(purge_legacy_groups(root),(0,0))
 
     def test_bulk_origin_survives_sync_and_legacy_is_detected(self):
         with fixture() as (store, registry, launch):

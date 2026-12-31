@@ -12,7 +12,7 @@ class DisplayScaleTests(unittest.TestCase):
         for sid in ('away', 'visible', 'toast'):
             jobs.put(sid)
         state = SimpleNamespace(avatar_queue=jobs, toast_sid='toast',
-                                tabs=SimpleNamespace(get=lambda: 'Аккаунты'), group_avatar_labels={},
+                                tabs=SimpleNamespace(get=lambda: 'Аккаунты'),
                                 avatar_attempts=dict.fromkeys(('away', 'visible', 'toast', 'inflight'), 1),
                                 avatar_pending={'away', 'visible', 'toast', 'inflight'})
         App.trim_avatar_queue(state, {'visible'})

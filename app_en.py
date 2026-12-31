@@ -21,10 +21,9 @@ from functools import lru_cache
 import struct
 import customtkinter as ctk
 from krite_ui import Navigation, glyph, initial_color
-from amethyst_ui import ProfilePanel, SourceTabs, GroupOverview, rounded_avatar
+from amethyst_ui import ProfilePanel, SourceTabs, rounded_avatar
 from account_canvas import AccountCanvas
 from bulk_import_ui import BulkImportPanel
-from group_widgets import GroupList, GroupPicker
 import zlib
 import uuid
 from tkinter import messagebox
@@ -717,6 +716,15 @@ def atomic_write(path, data):
     finally:
         temporary.unlink(missing_ok=True)
 
+def remove_group_data(data):
+    changed = 'groups' in data
+    data.pop('groups', None)
+    for account in data.get('accounts', {}).values():
+        if isinstance(account, dict) and 'group_id' in account:
+            account.pop('group_id')
+            changed = True
+    return changed
+
 class Accounts:
 
     def __init__(self, root, state=None):
@@ -731,16 +739,16 @@ class Accounts:
         if not isinstance(result, dict) or not isinstance(result.get('accounts'), dict) or (not isinstance(result.get('removed'), list)):
             raise ValueError('Krite account list is corrupted. Original file was preserved.')
         for sid, account in result['accounts'].items():
-            if not history_steam_id(sid) or not isinstance(account, dict) or account.get('steam_id') != sid or (not all((isinstance(account.get(field, ''), str) for field in ('name', 'login', 'timestamp', 'group_id', 'source')))):
+            if not history_steam_id(sid) or not isinstance(account, dict) or account.get('steam_id') != sid or (not all((isinstance(account.get(field, ''), str) for field in ('name', 'login', 'timestamp', 'source')))):
                 raise ValueError('Krite history entry is corrupted. Original file was preserved.')
         if not all((history_steam_id(sid) for sid in result['removed'])):
             raise ValueError('Deleted account list is corrupted.')
-        groups = result.get('groups', {})
-        if not isinstance(groups, dict) or not all((isinstance(k, str) and isinstance(v, str) for k, v in groups.items())):
-            raise ValueError('Group list is corrupted.')
+        if remove_group_data(result):
+            self.save(result)
         return result
 
     def save(self, data):
+        remove_group_data(data)
         atomic_write(self.state, json.dumps(data, ensure_ascii=False, indent=2).encode('utf-8'))
 
     def document(self):
@@ -789,7 +797,7 @@ class Accounts:
             source = 'bulk' if is_bulk else previous.get('source', '')
             if not is_bulk and (not legacy_id or (not previous and sid not in restoring and native_history_entry(raw, sid))):
                 source = 'steam'
-            state['accounts'][sid] = {'steam_id': sid, 'login': fields.get('accountname', ''), 'name': fields.get('personaname') or fields.get('accountname', sid), 'timestamp': fields.get('timestamp', '0'), 'remembered': fields.get('rememberpassword') == '1', 'result': previous.get('result', ''), 'pinned': previous.get('pinned') is True, 'group_id': previous.get('group_id', ''), 'token_status': previous.get('token_status', {}), 'source': source}
+            state['accounts'][sid] = {'steam_id': sid, 'login': fields.get('accountname', ''), 'name': fields.get('personaname') or fields.get('accountname', sid), 'timestamp': fields.get('timestamp', '0'), 'remembered': fields.get('rememberpassword') == '1', 'result': previous.get('result', ''), 'pinned': previous.get('pinned') is True, 'token_status': previous.get('token_status', {}), 'source': source}
             if 'token_status_previous' in previous:
                 state['accounts'][sid]['token_status_previous'] = previous['token_status_previous']
         stale = removed.intersection(users)
@@ -812,34 +820,6 @@ class Accounts:
         if not self.state.exists() or self.load() != state:
             self.save(state)
         return sorted(state['accounts'].values(), key=lambda account: (not account.get('pinned', False), str(account.get('name', '')).casefold(), account['steam_id']))
-
-    def edit_group(self, name, group_id=None, delete=False):
-        state = self.load()
-        groups = state.setdefault('groups', {})
-        if group_id is not None and group_id not in groups:
-            raise ValueError('Select a group.')
-        if delete:
-            del groups[group_id]
-            for account in state['accounts'].values():
-                if account.get('group_id') == group_id:
-                    account['group_id'] = ''
-        else:
-            name = ' '.join(name.split())
-            if name in ('All groups', 'Ungrouped', 'Select a group.') or not 1 <= len(name) <= 60 or any((n.casefold() == name.casefold() for key, n in groups.items() if key != group_id)):
-                raise ValueError('Enter a unique group name: 1–60 characters.')
-            group_id = group_id or uuid.uuid4().hex
-            groups[group_id] = name
-        self.save(state)
-        return group_id
-
-    def assign_group(self, sid, group_id):
-        state = self.load()
-        if sid not in state['accounts'] or sid in state['removed']:
-            raise ValueError('Account not found. Refresh the list.')
-        if group_id and group_id not in state.get('groups', {}):
-            raise ValueError('Select a group.')
-        state['accounts'][sid]['group_id'] = group_id
-        self.save(state)
 
     def toggle_pin(self, sid):
         state = self.load()
@@ -1410,8 +1390,7 @@ class App(ctk.CTk):
         accounts_tab.rowconfigure(4, weight=1)
         bulk_tab = self.tabs.add('Bulk import')
         self.build_bulk_tab(bulk_tab)
-        self.build_groups_tab(self.tabs.add('Groups'))
-        self.update_button = ctk.CTkButton(self.tabs.bar, text='Check for updates', image=glyph('down', '#bbaad8'), compound='left', width=184, font=ctk.CTkFont(self.display_font, 11, 'bold'), height=36, corner_radius=11, fg_color='transparent', text_color='#c4bad8', hover_color='#312a42', command=self.update_action)
+        self.update_button = ctk.CTkButton(self.tabs.bar, text='Check for updates', image=glyph('down', '#e4ceff'), compound='left', width=184, font=ctk.CTkFont(self.display_font, 11, 'bold'), height=42, corner_radius=12, fg_color='#563475', text_color='#f5f1fc', hover_color='#6a408d', border_width=1, border_color='#bf87e9', command=self.update_action)
         self.update_button.grid(row=7, column=0, sticky='ew', padx=14, pady=(0, 8))
         tools = ctk.CTkFrame(accounts_tab, fg_color='transparent', corner_radius=0)
         self.tools_panel = tools
@@ -1429,7 +1408,6 @@ class App(ctk.CTk):
         self.source_tabs.grid(row=1, column=0, sticky='ew', pady=(4, 12))
         self.total_metric = self.make_metric(metrics, 'Accounts', '#c8b5ff', 0)
         self.pin_metric = self.make_metric(metrics, 'Pinned', '#e9bd94', 1)
-        self.group_metric = self.make_metric(metrics, 'Groups', '#8de8db', 2)
         filters = ctk.CTkFrame(accounts_tab, fg_color=self.CARD, corner_radius=14, border_width=1, border_color=self.EDGE)
         filters.grid(row=2, column=0, sticky='ew', pady=(0, 9))
         filters.columnconfigure(0, weight=1)
@@ -1437,11 +1415,9 @@ class App(ctk.CTk):
         self.search.grid(row=0, column=0, sticky='ew', padx=(10, 7), pady=10)
         self.search.bind('<KeyRelease>', lambda event: self.render_accounts())
         self.search.bind('<Control-KeyPress>', lambda event: self.clipboard_event(event, self.search), add='+')
-        self.group_filter = GroupPicker(filters, values=['All groups'], command=lambda _: self.render_accounts(), width=134, height=38, corner_radius=10, dynamic_resizing=False, fg_color='#38234c', button_color='#39304e', button_hover_color='#514364', dropdown_fg_color=self.CARD, dropdown_hover_color=self.CARD_HOVER, dropdown_text_color=self.TEXT)
-        self.group_filter.grid(row=0, column=1, padx=(0, 7))
         self.pin_filter = ctk.CTkButton(filters, text='Pinned', image=self.pin_icons[0], width=116, height=38, corner_radius=10, fg_color='#38234c', hover_color=self.CARD_HOVER, text_color='#dcd2ef', command=self.filter_pins)
-        self.pin_filter.grid(row=0, column=2, padx=(0, 7))
-        ctk.CTkButton(filters, text='', image=glyph('refresh', '#ddc1f4'), width=38, height=38, corner_radius=10, fg_color='#38234c', hover_color=self.CARD_HOVER, command=lambda: self.refresh_accounts(reload_avatars=True)).grid(row=0, column=3, padx=(0, 10))
+        self.pin_filter.grid(row=0, column=1, padx=(0, 7))
+        ctk.CTkButton(filters, text='', image=glyph('refresh', '#ddc1f4'), width=38, height=38, corner_radius=10, fg_color='#38234c', hover_color=self.CARD_HOVER, command=lambda: self.refresh_accounts(reload_avatars=True)).grid(row=0, column=2, padx=(0, 10))
         section = ctk.CTkFrame(accounts_tab, fg_color='transparent', corner_radius=0)
         section.grid(row=3, column=0, sticky='ew', pady=(4, 10), padx=(14, 16))
         section.columnconfigure(0, weight=1)
@@ -1559,7 +1535,7 @@ class App(ctk.CTk):
             self.set_status('Could not save language', 'error')
             return
         self.language_request = language
-        self.language_state = dict(bulk=self.bulk_tokens.get('1.0', 'end-1c'), mode=self.bulk_mode.get(), token=self.token.get(), source=self.source_tabs.index, pinned=self.pinned_only, query=self.search.get(), page=tuple(self.tabs.pages).index(self.tabs.get()), geometry=self.geometry(), drawer=self.token_open, selected=list(self.selected_sids), group=self.group_filter.get(), group_id=self.group_ids.get(self.group_filter.get()))
+        self.language_state = dict(bulk=self.bulk_tokens.get('1.0', 'end-1c'), mode=self.bulk_mode.get(), token=self.token.get(), source=self.source_tabs.index, pinned=self.pinned_only, query=self.search.get(), page=tuple(self.tabs.pages).index(self.tabs.get()), geometry=self.geometry(), drawer=self.token_open, selected=list(self.selected_sids))
         self.close()
 
     def token_badge(self, sid):
@@ -1578,7 +1554,7 @@ class App(ctk.CTk):
         return value
 
     def refresh_metrics(self):
-        for label, number in ((self.total_metric, len(self.account_rows)), (self.pin_metric, sum((bool(r.get('pinned')) for r in self.account_rows))), (self.group_metric, len(self.group_names))):
+        for label, number in ((self.total_metric, len(self.account_rows)), (self.pin_metric, sum((bool(r.get('pinned')) for r in self.account_rows)))):
             if label.cget('text') != str(number):
                 label.configure(text=str(number))
 
@@ -1588,240 +1564,16 @@ class App(ctk.CTk):
             detail += ' · Bulk import'
         elif account.get('source') == 'steam':
             detail += ' · Steam'
-        group = self.group_names.get(account.get('group_id'))
-        if group:
-            detail += ' · ' + group
         return detail
 
     def page_title(self, tab, title):
         ctk.CTkLabel(tab, text=title, anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 25, 'bold')).grid(row=0, column=0, sticky='ew', padx=5, pady=(3, 10))
 
-    def build_groups_tab(self, tab):
-        host = tab
-        host.columnconfigure(0, weight=1)
-        host.rowconfigure(0, weight=1)
-        self.group_overview = GroupOverview(host, self, self.open_group, self.new_group, english=LANGUAGE == 'en')
-        self.group_overview.grid(row=0, column=0, sticky='nsew')
-        self.group_details = ctk.CTkFrame(host, fg_color=self.BG, corner_radius=0)
-        tab = self.group_details
-        self.group_details_visible = False
-        self.group_detail_offset = 0.0
-        self.group_ids = {}
-        self.group_names = {}
-        self.group_avatar_labels = {}
-        self.group_card_frames = {}
-        self.group_items = {}
-        self.group_empty = {}
-        self.group_rendered_pages = [-1, -1]
-        self.group_pages = [0, 0]
-        self.group_card_signature = None
-        self.group_account = tk.StringVar(value='')
-        tab.columnconfigure(0, weight=1)
-        tab.rowconfigure(3, weight=1)
-        top = ctk.CTkFrame(tab, fg_color='transparent')
-        top.grid(row=0, column=0, sticky='ew', pady=(0, 8))
-        ctk.CTkButton(top, text='All groups', image=glyph('folder'), height=36, fg_color='#38234c', hover_color='#513267', command=self.show_group_overview).pack(side='left')
-        panel = ctk.CTkFrame(tab, corner_radius=18, fg_color=self.CARD, border_width=1, border_color=self.EDGE)
-        panel.grid(row=1, column=0, sticky='ew', padx=8, pady=(8, 10))
-        panel.columnconfigure((0, 1), weight=1, uniform='fields')
-        menu_style = dict(height=36, corner_radius=11, fg_color='#2c283c', button_color='#49375f', button_hover_color='#604b7e', text_color=self.TEXT, dropdown_fg_color=self.CARD, dropdown_hover_color=self.CARD_HOVER, dropdown_text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 12))
-        self.group_pick = GroupPicker(panel, dynamic_resizing=False, values=['Select a group.'], command=self.select_group, **menu_style)
-        self.group_pick.grid(row=0, column=0, sticky='ew', padx=(14, 7), pady=12)
-        self.group_name = ctk.CTkEntry(panel, placeholder_text='Group name', height=36, corner_radius=11, fg_color='#180e29', border_color=self.EDGE, text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 12))
-        self.group_name.grid(row=0, column=1, sticky='ew', padx=(7, 14), pady=12)
-        self.group_name.bind('<Control-KeyPress>', lambda event: self.clipboard_event(event, self.group_name), add='+')
-        self.group_name.bind('<Return>', lambda _: self.group_action('create'))
-        buttons = ctk.CTkFrame(tab, fg_color='transparent')
-        buttons.grid(row=2, column=0, sticky='ew', padx=8, pady=(0, 10))
-        buttons.columnconfigure((0, 1, 2), weight=1, uniform='actions')
-        for column, (title, action) in enumerate([('Create group', 'create'), ('Rename', 'rename'), ('Delete group', 'delete')]):
-            ctk.CTkButton(buttons, text=title, height=34, corner_radius=11, fg_color=('#603783', '#2c293c', '#3c2938')[column], hover_color=('#9570f5', '#444056', '#58283d')[column], border_width=1, border_color=('#a88be9', '#41394f', '#63324b')[column], text_color=('#ffffff', '#e2e7fe', '#ffabc1')[column], font=ctk.CTkFont(self.display_font, 12), command=lambda a=action: self.group_action(a)).grid(row=0, column=column, sticky='ew', padx=(0 if column == 0 else 5, 0 if column == 2 else 5))
-        columns = ctk.CTkFrame(tab, fg_color='transparent')
-        columns.grid(row=3, column=0, sticky='nsew', padx=8, pady=(0, 8))
-        columns.columnconfigure((0, 1), weight=1, uniform='lists')
-        columns.rowconfigure(0, weight=1)
-        self.group_lists, self.group_page_labels, self.group_page_buttons = ([], [], [])
-        for column, title in enumerate(('Select an account', 'Group accounts')):
-            pane = ctk.CTkFrame(columns, corner_radius=18, fg_color=self.CARD, border_width=1, border_color=self.EDGE)
-            pane.grid(row=0, column=column, sticky='nsew', padx=(0, 5) if column == 0 else (5, 0))
-            pane.columnconfigure(0, weight=1)
-            pane.rowconfigure(2, weight=1)
-            heading = ctk.CTkLabel(pane, text=title, text_color=self.GLOW if column else '#d3baff', anchor='w', font=ctk.CTkFont(self.display_font, 15, 'bold'))
-            heading.grid(row=0, column=0, sticky='ew', padx=14, pady=(10, 4))
-            if column == 0:
-                self.group_search = ctk.CTkEntry(pane, placeholder_text='Search accounts', height=32, corner_radius=10, fg_color='#180e29', border_color=self.EDGE)
-                self.group_search.grid(row=1, column=0, sticky='ew', padx=12, pady=(0, 8))
-                self.group_search.bind('<KeyRelease>', self.group_search_changed)
-                self.group_search.bind('<Control-KeyPress>', lambda event: self.clipboard_event(event, self.group_search), add='+')
-            else:
-                self.group_member_count = ctk.CTkLabel(pane, text='0', anchor='w', text_color=self.MUTED, height=32)
-                self.group_member_count.grid(row=1, column=0, sticky='ew', padx=14, pady=(0, 8))
-            listing = GroupList(pane, self)
-            listing.grid(row=2, column=0, sticky='nsew', padx=6)
-            listing.columnconfigure(0, weight=1)
-            self.group_lists.append(listing)
-            paging = ctk.CTkFrame(pane, fg_color='transparent')
-            paging.grid(row=3, column=0, sticky='ew', padx=12, pady=4)
-            paging.columnconfigure(1, weight=1)
-            arrows = []
-            for index, direction in ((0, -1), (2, 1)):
-                button = ctk.CTkButton(paging, text='‹' if direction == -1 else '›', width=30, height=26, corner_radius=9, fg_color='#2c283c', hover_color=self.CARD_HOVER, command=lambda c=column, d=direction: self.group_page(c, d))
-                button.grid(row=0, column=index)
-                arrows.append(button)
-            self.group_page_buttons.append(arrows)
-            label = ctk.CTkLabel(paging, text='1 / 1', text_color=self.MUTED, height=26)
-            label.grid(row=0, column=1)
-            self.group_page_labels.append(label)
-            action = 'assign' if column == 0 else 'unassign'
-            button = ctk.CTkButton(pane, text='Add to group' if column == 0 else 'Remove from group', height=36, corner_radius=11, fg_color='#603783' if column == 0 else '#2b4447', hover_color=self.ACCENT if column == 0 else '#493977', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 12), command=lambda a=action: self.group_action(a))
-            button.grid(row=4, column=0, sticky='ew', padx=12, pady=(4, 12))
-
-    def open_group(self, gid):
-        name = self.group_names.get(gid)
-        if name:
-            self.group_pick.set(name)
-            self.select_group(name)
-        self.group_details_visible = True
-        self.group_details.grid(row=0, column=0, sticky='nsew')
-        self.group_details.update_idletasks()
-        self.group_details.grid_remove()
-        self.group_detail_offset = 14.0
-        self.group_details.place(x=14, y=0, relwidth=1, relheight=1)
-        self.group_details.lift()
-        self.group_overview.grid_remove()
-        self.begin_motion()
-
-    def animate_group_detail(self, dt):
-        if not self.group_details_visible or not self.group_detail_offset:
-            return False
-        self.group_detail_offset *= math.exp(-26 * dt)
-        if self.group_detail_offset < 0.15:
-            self.group_detail_offset = 0.0
-        self.group_details.place_configure(x=round(self.group_detail_offset))
-        return bool(self.group_detail_offset)
-
-    def new_group(self):
-        self.open_group(None)
-        self.group_name.delete(0, 'end')
-        self.group_name.focus_set()
-
-    def show_group_overview(self):
-        self.group_details_visible = False
-        self.group_overview.grid(row=0, column=0, sticky='nsew')
-        self.group_overview.update_idletasks()
-        self.group_overview.lift()
-        self.group_details.place_forget()
-        self.group_detail_offset = 0.0
-        self.group_overview.reveal()
-
-    def group_search_changed(self, event=None):
-        self.group_pages[0] = 0
-        self.refresh_group_cards()
-
-    def group_page(self, column, delta):
-        self.group_pages[column] = max(0, self.group_pages[column] + delta)
-        self.refresh_group_cards()
-
-    def choose_group_account(self, sid):
-        key = next((key for key, value in self.group_accounts.items() if value == sid), '')
-        if self.group_account.get() != key:
-            self.group_account.set(key)
-        for listing in self.group_lists:
-            listing.select(sid)
-
-    def refresh_group_cards(self):
-        if self.accounts is None or not hasattr(self, 'group_accounts'):
-            return
-        gid = self.group_ids.get(self.group_pick.get())
-        query = self.group_search.get().strip().casefold()
-        rows = [row for row in self.account_rows if not query or query in ' '.join((str(row.get(k, '')) for k in ('name', 'login', 'steam_id'))).casefold()]
-        members = [row for row in self.account_rows if gid and row.get('group_id') == gid]
-        self.group_member_count.configure(text=str(len(members)))
-        pages = [rows, members]
-        slices = []
-        for column, data in enumerate(pages):
-            last = max(0, (len(data) - 1) // 24)
-            self.group_pages[column] = min(self.group_pages[column], last)
-            page = self.group_pages[column]
-            self.group_page_labels[column].configure(text=f'{page + 1} / {last + 1}')
-            self.group_page_buttons[column][0].configure(state='normal' if page else 'disabled')
-            self.group_page_buttons[column][1].configure(state='normal' if page < last else 'disabled')
-            slices.append(data[page * 24:(page + 1) * 24])
-        selected = self.group_accounts.get(self.group_account.get())
-        visible = {r['steam_id'] for data in slices for r in data}
-        if selected not in visible:
-            selected = None
-        for column, data in enumerate(slices):
-            reset = self.group_rendered_pages[column] != self.group_pages[column]
-            self.group_rendered_pages[column] = self.group_pages[column]
-            empty = ('No matches' if query else 'No saved accounts') if column == 0 else 'No accounts in this group yet'
-            self.group_lists[column].set_rows(data, empty, reset=reset)
-        self.group_card_frames = {sid: [] for sid in visible}
-        self.choose_group_account(selected)
-
-    def select_group(self, name):
-        self.group_pages[1] = 0
-        self.group_name.delete(0, 'end')
-        if name in self.group_ids:
-            self.group_name.insert(0, name)
-        self.refresh_groups_ui()
-
-    def refresh_groups_ui(self):
-        state = self.accounts.load()
-        self.group_names = state.get('groups', {})
-        self.group_ids = {name: key for key, name in self.group_names.items()}
-        names = sorted(self.group_ids, key=str.casefold)
-        selected = self.group_pick.get()
-        if self.group_pick.cget('values') != (names or ['Select a group.']):
-            self.group_pick.configure(values=names or ['Select a group.'])
-        if selected not in names:
-            self.group_pick.set(names[0] if names else 'Select a group.')
-        filters = ['All groups', 'Ungrouped'] + names
-        selected = self.group_filter.get()
-        if self.group_filter.cget('values') != filters:
-            self.group_filter.configure(values=filters)
-        if selected not in filters:
-            self.group_filter.set('All groups')
-        self.group_accounts = {row['steam_id'] + ' · ' + str(row.get('name', '')): row['steam_id'] for row in self.account_rows}
-        if self.group_account.get() not in self.group_accounts:
-            self.group_account.set('')
-        self.refresh_group_cards()
-        self.group_overview.set_groups(self.group_names, self.account_rows)
-
-    def group_action(self, action):
-        if self.busy or self.accounts is None:
-            self.set_status('Wait for the current operation to finish', 'pending')
-            return
-        gid = self.group_ids.get(self.group_pick.get())
-        try:
-            if action in ('assign', 'unassign'):
-                sid = self.group_accounts.get(self.group_account.get())
-                if not sid:
-                    raise ValueError('Select an account')
-                if action == 'unassign' and (not any((r['steam_id'] == sid and r.get('group_id') == gid and gid for r in self.account_rows))):
-                    raise ValueError('Select an account')
-                if action == 'assign' and (not gid):
-                    raise ValueError('Select a group.')
-                self.accounts.assign_group(sid, gid if action == 'assign' else '')
-            elif action == 'create':
-                gid = self.accounts.edit_group(self.group_name.get())
-            else:
-                if not gid:
-                    raise ValueError('Select a group.')
-                self.accounts.edit_group(self.group_name.get(), gid, delete=action == 'delete')
-            self.refresh_accounts(force=True)
-            if gid in self.group_names:
-                self.group_pick.set(self.group_names[gid])
-            self.refresh_groups_ui()
-            self.render_accounts()
-        except (ValueError, OSError) as error:
-            self.set_status(preparation_error(error), 'error', context='groups')
-
     def build_bulk_tab(self, tab):
         tab.columnconfigure(0, weight=1)
         tab.rowconfigure(0, weight=1)
         self.bulk_mode = tk.StringVar(value='save')
-        self.bulk_panel = BulkImportPanel(tab, font=self.display_font, mode=self.bulk_mode, on_submit=self.start_bulk, on_shortcut=self.bulk_clipboard_event, text={'title': 'Bulk import', 'subtitle': 'Multiple accounts in one batch', 'tokens': 'Token list', 'empty_tokens': 'Paste your token list\nusing the button or Ctrl+V', 'empty_result': 'Save results will appear here', 'paste': 'Paste', 'line_hint': 'One token per line', 'mode': 'Save mode', 'save': 'Without launching Steam', 'save_hint': 'Keep Steam closed', 'launch': 'Launch Steam after saving', 'launch_hint': 'Last account in the batch', 'steam_hint': 'Running Steam will close\nbefore the batch is saved.', 'submit': 'Save batch', 'result': 'Import result', 'limits': 'Up to 1000 tokens · 4 MB'})
+        self.bulk_panel = BulkImportPanel(tab, app=self, font=self.display_font, mode=self.bulk_mode, on_submit=self.start_bulk, on_shortcut=self.bulk_clipboard_event, text={'title': 'Bulk import', 'subtitle': 'Multiple accounts in one batch', 'tokens': 'Token list', 'empty_tokens': 'Paste your token list\nusing the button or Ctrl+V', 'empty_result': 'Save results will appear here', 'paste': 'Paste', 'line_hint': 'One token per line', 'mode': 'Save mode', 'save': 'Without launching Steam', 'save_hint': 'Keep Steam closed', 'launch': 'Launch Steam after saving', 'launch_hint': 'Last account in the batch', 'steam_hint': 'Running Steam will close\nbefore the batch is saved.', 'submit': 'Save batch', 'result': 'Import result', 'limits': 'Up to 1000 tokens · 4 MB'})
         self.bulk_panel.grid(row=0, column=0, sticky='nsew', padx=2, pady=(2, 2))
         self.bulk_tokens = self.bulk_panel.tokens
         self.bulk_save = self.bulk_panel.submit
@@ -1980,7 +1732,7 @@ class App(ctk.CTk):
             self.close()
 
     def collect_ui_cycles(self):
-        if self.pin_motion is not None or self.account_list.target is not None or self.account_list.drag_offset is not None or self.account_list.moves or self.token_animating or any((g.target is not None for g in self.group_lists)):
+        if self.pin_motion is not None or self.account_list.target is not None or self.account_list.drag_offset is not None or self.account_list.moves or self.token_animating:
             self.gc_job = self.after(500, self.collect_ui_cycles)
             return
         if not self.avatar_pending and self.messages.empty():
@@ -2067,8 +1819,6 @@ class App(ctk.CTk):
         self.resize_job = self.after(120, self.finish_resize)
 
     def update_filter_visibility(self):
-        self.group_pick.close_popup()
-        self.group_filter.close_popup()
         if self.tabs.get() == 'Accounts':
             self.view_span = None
             self.after_idle(self.sync_viewport)
@@ -2095,7 +1845,7 @@ class App(ctk.CTk):
                     pass
             self.accounts_refresh_job = self.after(4000, self.refresh_loop)
             return
-        if self.pin_motion is not None or self.account_list.target is not None or self.account_list.drag_offset is not None or self.account_list.moves or self.token_animating or any((g.target is not None for g in self.group_lists)):
+        if self.pin_motion is not None or self.account_list.target is not None or self.account_list.drag_offset is not None or self.account_list.moves or self.token_animating:
             self.accounts_refresh_job = self.after(500, self.refresh_loop)
             return
         self.refresh_accounts()
@@ -2112,7 +1862,7 @@ class App(ctk.CTk):
             self.account_rows = self.accounts.sync(restore)
             self.selected_sids.intersection_update((row['steam_id'] for row in self.account_rows))
             self.update_selection_button()
-            self.refresh_groups_ui()
+            self.update_listing()
             self.refresh_metrics()
             try:
                 active = active_session()[1]
@@ -2261,9 +2011,7 @@ class App(ctk.CTk):
         rows = self.account_list.rows[:]
         self.account_list.rows = rows
         query = self.search.get().strip().casefold()
-        selected = self.group_filter.get()
-        gid = self.group_ids.get(selected)
-        self.shown_rows = [r for r in self.account_rows if (not self.pinned_only or r.get('pinned')) and (not getattr(getattr(self, 'source_tabs', None), 'index', 0) or r.get('source') == 'bulk') and (selected == 'All groups' or r.get('group_id', '') == (gid or '')) and (not query or query in ' '.join((str(r.get(k, '')) for k in ('name', 'login', 'steam_id'))).casefold())]
+        self.shown_rows = [r for r in self.account_rows if (not self.pinned_only or r.get('pinned')) and (not getattr(getattr(self, 'source_tabs', None), 'index', 0) or r.get('source') == 'bulk') and (not query or query in ' '.join((str(r.get(k, '')) for k in ('name', 'login', 'steam_id'))).casefold())]
         self.account_list.set_rows(self.shown_rows, animate=True)
 
     def begin_motion(self):
@@ -2296,9 +2044,7 @@ class App(ctk.CTk):
 
     def update_listing(self):
         query = self.search.get().strip().casefold()
-        selected_group = self.group_filter.get()
-        group_id = self.group_ids.get(selected_group)
-        self.shown_rows = [r for r in self.account_rows if (not self.pinned_only or r.get('pinned')) and (not getattr(getattr(self, 'source_tabs', None), 'index', 0) or r.get('source') == 'bulk') and (selected_group == 'All groups' or r.get('group_id', '') == (group_id or '')) and (not query or query in ' '.join((str(r.get(k, '')) for k in ('name', 'login', 'steam_id'))).casefold())]
+        self.shown_rows = [r for r in self.account_rows if (not self.pinned_only or r.get('pinned')) and (not getattr(getattr(self, 'source_tabs', None), 'index', 0) or r.get('source') == 'bulk') and (not query or query in ' '.join((str(r.get(k, '')) for k in ('name', 'login', 'steam_id'))).casefold())]
         count = len(self.shown_rows)
         caption = f'{count} / {len(self.account_rows)}'
         if caption != self.account_count.cget('text'):
@@ -2421,7 +2167,6 @@ class App(ctk.CTk):
         threading.Thread(target=worker, daemon=False).start()
 
     def trim_avatar_queue(self, keep):
-        keep = keep | set(self.group_avatar_labels) if self.tabs.get() == 'Groups' else keep
         pending = []
         while True:
             try:
@@ -2439,7 +2184,7 @@ class App(ctk.CTk):
 
     def remember_picture(self, sid, image):
         if sid not in self.avatar_images and len(self.avatar_images) >= 1024:
-            discard = next((key for key in self.avatar_images if key not in self.tiles and key not in self.group_avatar_labels and (key != self.toast_sid) and (key != self.active_sid)), None)
+            discard = next((key for key in self.avatar_images if key not in self.tiles and key != self.toast_sid and (key != self.active_sid)), None)
             if discard is not None:
                 self.avatar_images.pop(discard)
                 self.avatar_attempts.pop(discard, None)
@@ -2454,8 +2199,6 @@ class App(ctk.CTk):
         self.avatar_images[sid] = ctk.CTkImage(image, image, size=(42, 42))
         if hasattr(self, 'account_list'):
             self.account_list.invalidate(sid)
-        for listing in getattr(self, 'group_lists', ()):
-            listing.avatar_changed(sid)
         if sid == self.active_sid:
             self.update_session_picture()
 
@@ -2520,7 +2263,10 @@ class App(ctk.CTk):
     def animate(self):
         now = time.perf_counter()
         if not self.winfo_ismapped():
-            self.finish_pin()
+            if self.toast is not None and self.toast.winfo_viewable():
+                self.begin_motion()
+            else:
+                self.finish_pin()
             self.animation_last = self.animation_next = now
             self.animation_job = self.after(80, self.animate)
             return
@@ -2533,17 +2279,14 @@ class App(ctk.CTk):
             del self.frame_intervals[:300]
         self.tabs.step(dt)
         overlay_moving = self.animate_tokenbar(dt)
-        source_moving = self.source_tabs.step(dt)
+        source_moving = self.source_tabs.step(dt) or self.bulk_panel.mode_tabs.step(dt)
         moving = self.account_list.step(dt) if self.tabs.get() == 'Accounts' else False
-        if self.tabs.get() == 'Groups':
-            moving = self.animate_group_detail(dt) or self.group_overview.step(dt) or moving
-            moving = any([listing.step(dt) for listing in self.group_lists]) or moving
         if moving or overlay_moving or source_moving:
             self.begin_motion()
         if not moving:
             self.draw_light(now)
-        self.animation_next += 1 / 60
-        if self.animation_next < time.perf_counter() - 1 / 60:
+        self.animation_next += 1 / 144
+        if self.animation_next < time.perf_counter() - 1 / 144:
             self.animation_next = time.perf_counter()
         self.animation_job = self.after(max(1, math.ceil((self.animation_next - time.perf_counter()) * 1000)), self.animate)
 
@@ -2601,7 +2344,7 @@ class App(ctk.CTk):
             except (AttributeError, OSError):
                 pass
         scale = self.toast_detail._get_widget_scaling()
-        width = min(round(460 * scale), max(round(280 * scale), right - left - 32))
+        width = min(round(384 * scale), max(round(280 * scale), right - left - 32))
         return (width, max(left + 16, right - width - 18), top + 18)
 
     def dismiss_toast(self):
@@ -2612,6 +2355,8 @@ class App(ctk.CTk):
             self.toast.withdraw()
         self.toast_text = None
         self.toast_sid = None
+        if not self.winfo_ismapped():
+            self.finish_pin()
 
     def show_toast(self, text, kind, color, nickname=None):
         if self.toast is None:
@@ -2625,22 +2370,22 @@ class App(ctk.CTk):
             self.toast_panel = ctk.CTkFrame(self.toast, corner_radius=21, fg_color='#251833', bg_color=self.toast_mask, border_width=1, border_color='#73528e')
             self.toast_panel.pack(fill='both', expand=True)
             body = ctk.CTkFrame(self.toast_panel, fg_color='transparent')
-            body.pack(fill='both', expand=True, padx=20, pady=(23, 17))
+            body.pack(fill='both', expand=True, padx=16, pady=(16, 10))
             body.columnconfigure(1, weight=1)
-            self.toast_badge = ctk.CTkFrame(body, width=76, height=76, corner_radius=0, fg_color='transparent')
-            self.toast_badge.grid(row=0, column=0, rowspan=2, padx=(0, 19))
+            self.toast_badge = ctk.CTkFrame(body, width=58, height=58, corner_radius=0, fg_color='transparent')
+            self.toast_badge.grid(row=0, column=0, rowspan=2, padx=(0, 14))
             self.toast_badge.grid_propagate(False)
             scale = self.status._get_widget_scaling()
-            self.toast_icon = tk.Canvas(self.toast_badge, width=round(76 * scale), height=round(76 * scale), bg='#251833', bd=0, highlightthickness=0)
+            self.toast_icon = tk.Canvas(self.toast_badge, width=round(58 * scale), height=round(58 * scale), bg='#251833', bd=0, highlightthickness=0)
             self.toast_icon.place(relx=0.5, rely=0.5, anchor='center')
-            self.toast_avatar = ctk.CTkLabel(self.toast_badge, text='', width=68, height=68)
-            self.toast_title = ctk.CTkLabel(body, text='', height=24, anchor='w', justify='left', wraplength=290, font=(self.display_font, 15, 'bold'), text_color=self.TEXT)
+            self.toast_avatar = ctk.CTkLabel(self.toast_badge, text='', width=54, height=54)
+            self.toast_title = ctk.CTkLabel(body, text='', height=24, anchor='w', justify='left', wraplength=290, font=(self.display_font, 14, 'bold'), text_color=self.TEXT)
             self.toast_title.grid(row=0, column=1, sticky='sw', pady=(6, 0))
             self.toast_detail = ctk.CTkLabel(body, text='', height=23, anchor='w', justify='left', wraplength=290, font=(self.display_font, 12), text_color='#bfa7d2')
             self.toast_detail.grid(row=1, column=1, sticky='nw', pady=(3, 4))
             ctk.CTkButton(self.toast_panel, text='', image=glyph('close', '#b8a5cd'), width=24, height=24, corner_radius=8, fg_color='transparent', hover_color='#513267', command=self.dismiss_toast).place(relx=1, x=-13, y=10, anchor='ne')
             self.toast_track = tk.Canvas(self.toast_panel, height=3, bg='#251833', highlightthickness=0, bd=0)
-            self.toast_track.pack(fill='x', padx=21, pady=(0, 18))
+            self.toast_track.pack(fill='x', padx=17, pady=(0, 13))
             self.toast_track.create_rectangle(0, 0, 1, 1, outline='', tags='track')
             self.toast_track.create_rectangle(0, 0, 1, 1, outline='', tags='fill')
         continuing = self.toast.winfo_viewable() and self.toast_kind == 'progress'
@@ -2651,8 +2396,6 @@ class App(ctk.CTk):
         self.toast_kind = kind
         self.toast_color = color
         self.toast_title.configure(text={'progress': 'Working', 'success': 'Done', 'error': 'Action failed', 'invalid': 'Sign-in incomplete', 'pending': 'Waiting'}[kind], text_color=self.TEXT)
-        if kind == 'error' and getattr(self, 'toast_context', None) == 'groups':
-            self.toast_title.configure(text='Groups')
         if getattr(self, 'toast_context', None) == 'login' or text in (LOGIN_PROMPT, FAILED_LOGIN):
             self.toast_title.configure(text='Steam sign-in')
         if nickname:
@@ -2663,12 +2406,12 @@ class App(ctk.CTk):
         self.update_toast_symbol()
         width, x, y = self.toast_position()
         scale = self.status._get_widget_scaling()
-        self.toast_detail.configure(wraplength=max(120, width / scale - 132))
-        self.toast_title.configure(wraplength=max(120, width / scale - 132))
-        track_width = width - 2 * round(21 * scale)
+        self.toast_detail.configure(wraplength=max(120, width / scale - 112))
+        self.toast_title.configure(wraplength=max(120, width / scale - 112))
+        track_width = width - 2 * round(17 * scale)
         self.toast_track.configure(width=track_width, height=max(2, round(3 * scale)))
         self.toast.update_idletasks()
-        height = max(round(140 * scale), self.toast_panel.winfo_reqheight())
+        height = max(round(110 * scale), self.toast_panel.winfo_reqheight())
         self.toast_geometry = (width, height, x, y)
         self.toast_started = time.monotonic()
         if not continuing:
@@ -2679,6 +2422,7 @@ class App(ctk.CTk):
         self.toast_frame = self.toast_started
         self.prepare_strip(track_width, max(2, round(3 * scale)), color)
         self.toast.deiconify()
+        self.begin_motion()
         self.animate_toast()
 
     def update_toast_symbol(self):
@@ -2688,7 +2432,7 @@ class App(ctk.CTk):
         if self.toast_kind == 'success' and self.toast_sid:
             picture = self.avatar_images.get(self.toast_sid)
             if picture:
-                self.toast_picture = ctk.CTkImage(rounded_avatar(picture.cget('light_image')), size=(68, 68))
+                self.toast_picture = ctk.CTkImage(rounded_avatar(picture.cget('light_image')), size=(54, 54))
                 self.toast_avatar.configure(text='', image=self.toast_picture)
             else:
                 row = next((r for r in self.account_rows if r['steam_id'] == self.toast_sid), {})
@@ -2699,16 +2443,16 @@ class App(ctk.CTk):
         scale = self.status._get_widget_scaling()
 
         def line(points):
-            c.create_line(*[v * scale for point in points for v in point], fill=self.toast_color, width=2 * scale, capstyle='round', joinstyle='round')
+            c.create_line(*[v * scale for point in points for v in (point[0] - 9, point[1] - 9)], fill=self.toast_color, width=2 * scale, capstyle='round', joinstyle='round')
         if self.toast_kind == 'progress':
-            c.create_arc(24 * scale, 24 * scale, 52 * scale, 52 * scale, start=30, extent=285, style='arc', outline=self.toast_color, width=2 * scale, tags='spinner')
+            c.create_arc(15 * scale, 15 * scale, 43 * scale, 43 * scale, start=30, extent=285, style='arc', outline=self.toast_color, width=2 * scale, tags='spinner')
         elif self.toast_kind in ('error', 'invalid'):
             line([(28, 28), (48, 48)])
             line([(48, 28), (28, 48)])
         elif self.toast_kind == 'success':
             line([(25, 38), (35, 47), (51, 28)])
         else:
-            c.create_oval(25 * scale, 25 * scale, 51 * scale, 51 * scale, outline=self.toast_color, width=2 * scale)
+            c.create_oval(16 * scale, 16 * scale, 42 * scale, 42 * scale, outline=self.toast_color, width=2 * scale)
             line([(38, 30), (38, 39), (44, 42)])
 
     def prepare_strip(self, width, height, accent):
@@ -2741,8 +2485,8 @@ class App(ctk.CTk):
         else:
             fraction = max(0.0, min(1.0, (self.toast_until - now) / 4.5))
             self.toast_track.coords('fill', 0, 0, round(w * fraction), h)
-        self.toast_frame += 1 / 60
-        if self.toast_frame < now - 1 / 60:
+        self.toast_frame += 1 / 144
+        if self.toast_frame < now - 1 / 144:
             self.toast_frame = now
         self.toast_job = self.after(max(1, math.ceil((self.toast_frame - time.monotonic()) * 1000)), self.animate_toast)
 
@@ -2811,7 +2555,7 @@ class App(ctk.CTk):
                         self.disk_pending.discard(identifier)
                         self.disk_seen.add(identifier)
                         payload, stale = payload
-                        wanted = identifier in self.tiles or identifier == self.toast_sid or identifier == self.active_sid or any((any((r['steam_id'] == identifier for r in g.rows)) for g in self.group_lists))
+                        wanted = identifier in self.tiles or identifier == self.toast_sid or identifier == self.active_sid
                         if stale:
                             if payload is not None:
                                 self.avatar_stale.add(identifier)
@@ -2831,9 +2575,6 @@ class App(ctk.CTk):
                         self.remember_picture(identifier, payload)
                         if identifier == self.toast_sid and self.toast is not None and self.toast_text:
                             self.update_toast_symbol()
-                        for group_label in self.group_avatar_labels.get(identifier, ()):
-                            if group_label.winfo_exists() and group_label.cget('image') is not self.avatar_images[identifier]:
-                                group_label.configure(image=self.avatar_images[identifier], text='', corner_radius=0, fg_color='transparent')
                         label = self.avatar_labels.get(identifier)
                         if label is not None and label.winfo_exists() and (label.cget('image') is not self.avatar_images[identifier]):
                             label.configure(image=self.avatar_images[identifier], text='', corner_radius=0, fg_color='transparent')
@@ -2941,8 +2682,6 @@ class App(ctk.CTk):
     def close(self):
         self.account_list.viewport_callback = None
         self.finish_pin()
-        self.group_pick.close_popup()
-        self.group_filter.close_popup()
         self.cancel.set()
         self.token_cancel.set()
         self.validation_cancel.set()
@@ -2960,6 +2699,11 @@ class App(ctk.CTk):
         self.destroy()
         from customtkinter.windows.widgets.scaling.scaling_tracker import ScalingTracker
         from customtkinter.windows.widgets.appearance_mode.appearance_mode_tracker import AppearanceModeTracker
+        for mapping in (ScalingTracker.window_widgets_dict, ScalingTracker.window_dpi_scaling_dict):
+            for window in tuple(mapping):
+                if getattr(window, 'tk', None) is self.tk:
+                    mapping.pop(window, None)
+        AppearanceModeTracker.app_list[:] = [window for window in AppearanceModeTracker.app_list if getattr(window, 'tk', None) is not self.tk]
         ScalingTracker.update_loop_running = False
         AppearanceModeTracker.update_loop_running = False
         gc.collect()

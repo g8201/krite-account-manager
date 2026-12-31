@@ -60,9 +60,9 @@ class AccountCanvas(ctk.CTkFrame):
 
     def set_rows(self, rows, animate=False):
         rows=list(rows)
-        signature=tuple((r['steam_id'],r.get('name'),r.get('login'),r.get('pinned'),r.get('group_id'),r.get('source'),r.get('result')) for r in rows)
+        signature=tuple((r['steam_id'],r.get('name'),r.get('login'),r.get('pinned'),r.get('source'),r.get('result')) for r in rows)
         active=self.app.account_signature[1] if self.app.account_signature else 0
-        signature=(signature,active,tuple(sorted(self.app.group_names.items())))
+        signature=(signature,active)
         if signature==self.signature:
             return
         previous={s['sid']:s['y'] for s in self.slots if s['sid'] is not None}

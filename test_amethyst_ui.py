@@ -15,7 +15,7 @@ def review():
     from contextlib import ExitStack
     from unittest.mock import patch
     from PIL import Image
-    import app,app_en,krite_ui,launcher,preferences
+    import app,app_en,krite_ui,launcher,preferences,traceback
     with tempfile.TemporaryDirectory() as folder,ExitStack() as stack:
         stack.enter_context(patch.dict(os.environ,LOCALAPPDATA=folder))
         steam=Path(folder)/'Steam';(steam/'config').mkdir(parents=True)
@@ -31,7 +31,7 @@ def review():
                                    name.split('.')[-1],side_effect=value))
             stack.enter_context(patch.object(module,'public_download',side_effect=AssertionError('No network in GUI test')))
             stack.enter_context(patch.object(module,'launch_external',side_effect=AssertionError('No Steam in GUI test')))
-        ui=app.App();errors=[];ui.report_callback_exception=lambda *a:errors.append(str(a))
+        ui=app.App();errors=[];ui.report_callback_exception=lambda *a:errors.append(''.join(traceback.format_exception(*a)))
         def pump(root,ms=220):
             root.after(ms,root.quit);root.mainloop()
             assert not errors,errors
@@ -40,6 +40,27 @@ def review():
             ui.source_tabs.select(1);pump(ui)
             assert len(ui.shown_rows)==3
             assert all(r.get('source')=='bulk' for r in ui.shown_rows)
+            base_image=ui.source_tabs.base_photo
+            ui.source_tabs.select(0)
+            for _ in range(8):ui.source_tabs.step(.007)
+            assert ui.source_tabs.base_photo is base_image
+            assert ui.source_tabs.tk.call(str(base_image),'get',0,0)==(16,12,30)
+            ui.source_tabs.select(1)
+            pump(ui)
+            ui.set_status('Synthetic progress','progress')
+            pump(ui)
+            scale=ui.status._get_widget_scaling()
+            assert ui.toast.winfo_width()<=round(384*scale)+1
+            assert ui.toast.winfo_height()<round(135*scale)
+            ui.dismiss_toast()
+            ui.withdraw()
+            ui.set_status('Background progress','progress')
+            pump(ui,200)
+            assert ui.motion_timer is not None
+            ui.dismiss_toast()
+            assert ui.motion_timer is None
+            ui.deiconify()
+            pump(ui)
             slot=next(iter(ui.account_list.visible.values()))
             coords=ui.account_list.canvas.coords(slot['select_bg'])
             assert abs((min(coords[1::2])+max(coords[1::2]))/2 - (slot['y']+35*ui.account_list.scale()))<1
@@ -53,12 +74,8 @@ def review():
                 ui.geometry('1100x720');pump(ui,300)
                 assert ui.token_bar.master is ui.tabs.profile_host
                 assert ui.tabs.menu.scale==scale
-                ui.tabs.set('Группы');pump(ui)
-                assert ui.group_overview.canvas.winfo_ismapped()
-                ui.open_group('g');pump(ui)
-                assert ui.group_details.winfo_ismapped()
-                ui.show_group_overview();pump(ui)
-                ui.tabs.set('Аккаунты');pump(ui)
+                assert tuple(ui.tabs.pages)==('Аккаунты','Массовая загрузка')
+                assert not hasattr(ui,'group_filter')
             ui.bulk_tokens.insert('1.0','synthetic test input')
             ui.bulk_mode.set('launch')
             ui.token.insert(0,'synthetic')
@@ -69,7 +86,7 @@ def review():
         finally:
             if not getattr(ui,'language_request',None):ui.close()
         krite_ui.glyph.cache_clear()
-        ui=app_en.App();ui.report_callback_exception=lambda *a:errors.append(str(a))
+        ui=app_en.App();ui.report_callback_exception=lambda *a:errors.append(''.join(traceback.format_exception(*a)))
         try:
             launcher.restore_ui(ui,state)
             pump(ui,700)

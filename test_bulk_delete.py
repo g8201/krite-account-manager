@@ -34,7 +34,7 @@ class BulkDelete(unittest.TestCase):
             self.assertEqual([r['steam_id'] for r in store.sync()], [B])
             launch.assert_not_called()
 
-    def test_delete_all_preserves_games_saves_and_groups(self):
+    def test_delete_all_preserves_games_saves(self):
         with fixture() as (store, _, launch):
             store.sync()
             game = store.root / 'userdata' / 'fixture-save.dat'
@@ -48,7 +48,7 @@ class BulkDelete(unittest.TestCase):
             close.assert_called_once()
             self.assertEqual(store.sync(), [])
             self.assertEqual(store.load()['removed'], [A, B])
-            self.assertEqual(store.load()['groups'], {'g': 'Fixture group'})
+            self.assertNotIn('groups',store.load())
             self.assertEqual(game.read_bytes(), b'preserve-game-save')
             launch.assert_not_called()
 
