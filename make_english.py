@@ -3,6 +3,8 @@ import ast
 from pathlib import Path
 
 TRANSLATIONS = {
+    'Не удалось сохранить язык': 'Could not save language',
+    'Токен аккаунта': 'Account token',
     'Добавить аккаунт': 'Add account',
     'У аккаунта нет сохранённого логина. Войдите в него в Steam и обновите список.': 'The account has no saved login name. Sign in through Steam and refresh the list.',
     'Несколько аккаунтов — один пакет': 'Multiple accounts in one batch',

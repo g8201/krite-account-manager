@@ -11,3 +11,6 @@ krite-preview.png
 *.zip
 build_info.py
 .pytest_cache/
+
+assets/installer-side.bmp
+assets/installer-small.bmp

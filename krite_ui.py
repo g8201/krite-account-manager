@@ -39,8 +39,10 @@ def glyph(kind, ink='#e9e5f5'):
         line((12,16),(12,3))
         line((6,9),(12,3),(18,9))
     elif kind == 'refresh':
-        d.arc((12,12,84,84), 42,327, ink,7)
-        line((21,2),(21,8),(15,8))
+        d.arc((16,16,80,80), 0,315, ink,6)
+        line((20,7),(20,12),(15,12))
+    elif kind == 'chevron':
+        line((8,10),(12,14),(16,10))
     elif kind == 'shield':
         line((12,2),(21,6),(19,15),(12,22),(5,15),(3,6),(12,2))
         line((8,11),(11,14),(16,9))
@@ -74,10 +76,11 @@ class NeonMenu(tk.Canvas):
     def __init__(self, master, font, command):
         self.scale = s = master._get_widget_scaling()
         super().__init__(master, width=round(218*s), height=round(188*s), bd=0,
-                         highlightthickness=0, bg='#191724', takefocus=True)
+                         highlightthickness=0, bg='#201632', takefocus=True)
         self.command = command
         self.font = (font, -round(13*s), 'bold')
         self.items = []
+        self.icons = []
         self.hover = None
         self.index = 0
         self.position = self.clock = 0.
@@ -85,6 +88,7 @@ class NeonMenu(tk.Canvas):
         self.frames = self._frames()
         self.hover_glow = self.create_image(0,0,image=self.halo,anchor='nw',state='hidden')
         self.pill = self.create_image(0,0,image=self.frames[0],anchor='nw')
+        self.bind('<Configure>',self.sync_scale)
         self.bind('<Motion>', self.motion)
         self.bind('<Leave>', lambda _: self.highlight(None))
         self.bind('<Button-1>', self.click)
@@ -119,7 +123,7 @@ class NeonMenu(tk.Canvas):
             for ink,alpha in [
                 ('#8b48ff' if bright else '#6333aa',glow.point(lambda v:round(v*.65))),
                 ('#b574ff' if bright else '#7938d5',tight),
-                ('#543193' if bright else '#3a265e',mask),
+                ('#603783' if bright else '#43285d',mask),
                 ('#efdfff' if bright else '#af7aff',edge)]:
                 layer = Image.new('RGBA',mask.size,ink)
                 layer.putalpha(alpha)
@@ -137,9 +141,30 @@ class NeonMenu(tk.Canvas):
         s = self.scale
         y = (40+54*i)*s
         photo = glyph(('person','upload','folder')[i],'#e1d1ff').create_scaled_photo_image(s,'dark')
-        self.create_image(39*s,y,image=photo)
+        self.icons.append(self.create_image(39*s,y,image=photo))
         text = self.create_text(58*s,y,text=name,font=self.font,fill='#b9afce',anchor='w')
         self.items.append((name, photo, text, 0.))
+
+    def sync_scale(self,event=None):
+        scale=self.master._get_widget_scaling()
+        if scale==self.scale:return
+        self.scale=scale
+        self.configure(width=round(218*scale),height=round(188*scale))
+        self.font=(self.font[0],-round(13*scale),'bold')
+        self.frames=self._frames()
+        self.itemconfigure(self.hover_glow,image=self.halo)
+        self.itemconfigure(self.pill,image=self.frames[max(0,self.level)])
+        self.coords(self.pill,0,round(54*self.position*scale))
+        self.coords(self.focus_mark,10*scale,(40+54*self.position)*scale)
+        self.itemconfigure(self.focus_mark,font=self.font)
+        for i,(name,photo,text,value) in enumerate(self.items):
+            photo=glyph(('person','upload','folder')[i],'#e1d1ff').create_scaled_photo_image(scale,'dark')
+            self.itemconfigure(self.icons[i],image=photo)
+            self.coords(self.icons[i],39*scale,(40+54*i)*scale)
+            self.itemconfigure(text,font=self.font)
+            self.coords(text,(58+3*value)*scale,(40+54*i)*scale)
+            self.items[i]=name,photo,text,value
+        self.update_hover()
 
     def hit(self,event):
         x,y = event.x/self.scale,event.y/self.scale
@@ -206,18 +231,25 @@ class Navigation(ctk.CTkFrame):
         self.pages = {}
         self.active = None
         self.columnconfigure(1, weight=1)
+        self.columnconfigure(2, weight=0)
         self.rowconfigure(0, weight=1)
         font = owner.display_font
-        self.bar = bar = ctk.CTkFrame(self, width=218, fg_color='#191724', corner_radius=0)
+        self.bar = bar = ctk.CTkFrame(self, width=218, fg_color='#201632', corner_radius=20)
         bar.grid(row=0, column=0, sticky='ns')
         bar.grid_propagate(False)
         bar.columnconfigure(0, weight=1)
         bar.rowconfigure(5, weight=1)
         self.body = ctk.CTkFrame(self, fg_color=owner.BG, corner_radius=0)
-        self.body.grid(row=0, column=1, sticky='nsew', padx=(22,18), pady=(18,8))
+        self.body.grid(row=0, column=1, sticky='nsew', padx=18, pady=(20,14))
         self.body.grid_propagate(False)
         self.body.rowconfigure(0, weight=1)
         self.body.columnconfigure(0, weight=1)
+        self.profile_host=ctk.CTkFrame(self,width=258,fg_color=self.owner.BG,corner_radius=0)
+        self.profile_host.grid(row=0,column=2,sticky='ns',padx=(0,16),pady=(14,14))
+        self.profile_host.grid_propagate(False)
+        self.profile_host.columnconfigure(0,weight=1)
+        self.profile_host.rowconfigure(0,weight=1)
+
 
         self.brand_icon = ctk.CTkLabel(bar, text='', image=owner.app_icon_image, width=46, height=46)
         self.brand_icon.grid(row=0, column=0, sticky='w', padx=20, pady=(23,24))
@@ -233,15 +265,11 @@ class Navigation(ctk.CTkFrame):
                      row=1,column=0,sticky='w',padx=24,pady=(4,7))
         self.menu = NeonMenu(bar,font,self.set)
         self.menu.grid(row=2,column=0,sticky='ew')
-        self.session = ctk.CTkFrame(bar, fg_color='#252133', corner_radius=14,
-                                    border_width=1,border_color='#383248',height=60,width=190)
-        self.session.grid(row=6, column=0, sticky='ew', padx=14, pady=(8,14))
-        self.session.pack_propagate(False)
         self.github = ctk.CTkButton(bar, text='GitHub', image=glyph('branch','#ddd1fa'),
                      height=39, corner_radius=11, font=ctk.CTkFont(font,13,'bold'),
                      text_color='#ede7ff',fg_color='#302940', hover_color='#43385c',
                      command=lambda: webbrowser.open_new_tab('https://github.com/' + repository))
-        self.github.grid(row=7, column=0, sticky='ew', padx=14, pady=(0,5))
+        self.github.grid(row=8, column=0, sticky='ew', padx=14, pady=(0,20))
 
     def add(self, name):
         i = len(self.pages)

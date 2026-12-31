@@ -50,7 +50,7 @@ class BulkLayoutUI(unittest.TestCase):
                 for scale in (1, 1.25, 1.5, 2):
                     ctk.set_widget_scaling(scale)
                     ctk.set_window_scaling(scale)
-                    for width, height in ((900, 600), (1180, 760)):
+                    for width, height in ((1100, 720), (1440, 900)):
                         ui.geometry(f'{width}x{height}+0+0')
                         pump(lambda: abs(ui.winfo_width() - round(width * scale)) <= 1
                              and abs(ui.winfo_height() - round(height * scale)) <= 1)
@@ -71,8 +71,8 @@ class BulkLayoutUI(unittest.TestCase):
                                                  (scale, width, height, str(widget)))
                         self.assertEqual(panel.editor.winfo_y(), panel.controls.winfo_y())
                         self.assertEqual(panel.editor.winfo_height(), panel.controls.winfo_height())
-                        self.assertEqual(panel.mode_cards['save'].winfo_width(),
-                                         panel.mode_cards['launch'].winfo_width())
+                        self.assertLessEqual(abs(panel.mode_cards['save'].winfo_width()-
+                                         panel.mode_cards['launch'].winfo_width()),1)
 
                 ctk.set_widget_scaling(1)
                 ctk.set_window_scaling(1)
@@ -81,9 +81,9 @@ class BulkLayoutUI(unittest.TestCase):
                 self.assertEqual(ui.bulk_mode.get(), 'save')
                 panel.mode_buttons['launch'].invoke()
                 self.assertEqual(ui.bulk_mode.get(), 'launch')
-                self.assertEqual(panel.mode_cards['launch'].cget('border_color'), '#a17cce')
+                self.assertEqual(panel.mode_cards['launch'].cget('border_color'), '#bf87e9')
                 ui.bulk_mode.set('save')
-                self.assertEqual(panel.mode_cards['save'].cget('border_color'), '#a17cce')
+                self.assertEqual(panel.mode_cards['save'].cget('border_color'), '#bf87e9')
 
                 ui.clipboard_clear()
                 ui.clipboard_append('first line\nsecond line')

@@ -1,0 +1,31 @@
+from pathlib import Path
+from PIL import Image,ImageDraw,ImageFont,ImageFilter
+def build():
+    root=Path(__file__).parent/'assets'
+    root.mkdir(exist_ok=True)
+    im=Image.new('RGB',(328,628),'#201632')
+    light=Image.new('RGB',im.size)
+    d=ImageDraw.Draw(light)
+    d.ellipse((-100,100,390,630),fill='#502a77')
+    d.ellipse((30,-130,440,170),fill='#381b53')
+    im=Image.blend(im,light.filter(ImageFilter.GaussianBlur(65)),.6)
+    d=ImageDraw.Draw(im)
+    def font(n,b=False):
+        try:return ImageFont.truetype('C:/Windows/Fonts/segoeui'+('b' if b else '')+'.ttf',n)
+        except OSError:return ImageFont.load_default()
+    art=Image.open(root/'krite.ico').convert('RGBA').resize((112,112),Image.Resampling.LANCZOS)
+    mask=Image.new('L',art.size);ImageDraw.Draw(mask).rounded_rectangle((0,0,111,111),24,fill=255)
+    im.paste(art,(34,48),mask)
+    d.text((32,190),'Krite',fill='#faf3ff',font=font(49,True))
+    d.text((35,254),'ACCOUNT MANAGER',fill='#d2b7ed',font=font(17,True))
+    d.rounded_rectangle((34,308,294,311),2,fill='#b27ce2')
+    d.text((35,340),'AMETHYST',fill='#e5c9ff',font=font(21,True))
+    d.text((35,378),'One app.',fill='#c8b0dd',font=font(19))
+    d.text((35,406),'Two languages.',fill='#c8b0dd',font=font(19))
+    d.rounded_rectangle((34,537,293,589),14,fill='#4a2b64',outline='#8256a0')
+    d.text((55,553),'RU    /    EN',fill='#f0dfff',font=font(18,True))
+    im.save(root/'installer-side.bmp')
+    small=Image.new('RGB',(116,116),'#201632')
+    small.paste(art.resize((86,86)),(15,15),mask.resize((86,86)))
+    small.save(root/'installer-small.bmp')
+if __name__=='__main__':build()

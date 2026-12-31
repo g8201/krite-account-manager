@@ -144,7 +144,7 @@ class AccountCanvas(ctk.CTkFrame):
         return s
 
     def rounded(self,item,x,y,w,h,r,**kw):
-        r=min(r,w/2,h/2)
+        r=min(r*1.7,w/2,h/2)
         self.canvas.coords(item,x+r,y,x+w-r,y,x+w,y,x+w,y+r,x+w,y+h-r,x+w,y+h,x+w-r,y+h,x+r,y+h,x,y+h,x,y+h-r,x,y+r,x,y)
         if kw: self.canvas.itemconfigure(item,**kw)
 

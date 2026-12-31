@@ -21,6 +21,7 @@ from functools import lru_cache
 import struct
 import customtkinter as ctk
 from krite_ui import Navigation, glyph, initial_color
+from amethyst_ui import ProfilePanel, SourceTabs, GroupOverview, rounded_avatar
 from account_canvas import AccountCanvas
 from bulk_import_ui import BulkImportPanel
 from group_widgets import GroupList, GroupPicker
@@ -1284,15 +1285,15 @@ def pin_image(filled):
 
 class App(ctk.CTk):
     LANGUAGE_UI = LANGUAGE
-    BG = '#100f18'
-    CARD = '#1d1b2a'
-    ACTIVE_CARD = '#29223a'
+    BG = '#100c1e'
+    CARD = '#2d2044'
+    ACTIVE_CARD = '#43285d'
     CARD_HOVER = '#302b42'
-    EDGE = '#332f46'
-    ACCENT = '#b995ff'
+    EDGE = '#57416f'
+    ACCENT = '#d2a4ff'
     GLOW = '#72dbce'
     TEXT = '#f3effa'
-    MUTED = '#afa8c4'
+    MUTED = '#b8a5cd'
 
     def __init__(self):
         gc.disable()
@@ -1309,8 +1310,11 @@ class App(ctk.CTk):
         self.withdraw()
         self.startup_deadline = time.monotonic() + 1.0
         self.title('krite account manager')
-        self.geometry('1180x760')
-        self.minsize(900, 600)
+        window_scale = self._get_window_scaling()
+        initial_width = max(1100, min(1440, int(self.winfo_screenwidth() / window_scale) - 60))
+        initial_height = max(720, min(900, int(self.winfo_screenheight() / window_scale) - 90))
+        self.geometry(f'{initial_width}x{initial_height}')
+        self.minsize(1100, 720)
         self.protocol('WM_DELETE_WINDOW', self.close)
         self.busy = False
         self.phase = 0.0
@@ -1396,23 +1400,19 @@ class App(ctk.CTk):
         self.tabs.version.configure(text='v' + VERSION)
         self.brand_icon = self.tabs.brand_icon
         self.header_panel = self.tabs.bar
-        session_box = self.tabs.session
-        self.current_avatar = ctk.CTkLabel(session_box, text='—', width=32, height=32, corner_radius=9, fg_color='#3c314e', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 15, 'bold'))
-        self.current_avatar.pack(side='left', padx=(12, 10), pady=6)
-        session_text = ctk.CTkFrame(session_box, fg_color='transparent')
-        session_text.pack(side='left', fill='x', expand=True, padx=(0, 10), pady=5)
-        self.session_dot = ctk.CTkLabel(session_text, text='Current account', height=14, anchor='w', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 10))
-        self.session_dot.pack(fill='x')
-        self.current_account = ctk.CTkLabel(session_text, text='Steam is not running', width=114, height=18, anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 12, 'bold'))
-        self.current_account.pack(fill='x')
+        self.profile_panel = ProfilePanel(self.tabs.profile_host, self, english=LANGUAGE == 'en')
+        self.profile_panel.grid(row=0, column=0, sticky='nsew')
+        self.current_avatar = self.profile_panel.avatar
+        self.current_account = self.profile_panel.name
+        self.session_dot = self.profile_panel.state
         accounts_tab = self.tabs.add('Accounts')
         accounts_tab.columnconfigure(0, weight=1)
-        accounts_tab.rowconfigure(3, weight=1)
+        accounts_tab.rowconfigure(4, weight=1)
         bulk_tab = self.tabs.add('Bulk import')
         self.build_bulk_tab(bulk_tab)
         self.build_groups_tab(self.tabs.add('Groups'))
         self.update_button = ctk.CTkButton(self.tabs.bar, text='Check for updates', image=glyph('down', '#bbaad8'), compound='left', width=184, font=ctk.CTkFont(self.display_font, 11, 'bold'), height=36, corner_radius=11, fg_color='transparent', text_color='#c4bad8', hover_color='#312a42', command=self.update_action)
-        self.update_button.grid(row=8, column=0, sticky='ew', padx=14, pady=(0, 14))
+        self.update_button.grid(row=7, column=0, sticky='ew', padx=14, pady=(0, 8))
         tools = ctk.CTkFrame(accounts_tab, fg_color='transparent', corner_radius=0)
         self.tools_panel = tools
         tools.grid(row=0, column=0, sticky='ew', pady=(0, 9))
@@ -1422,59 +1422,66 @@ class App(ctk.CTk):
         metrics = ctk.CTkFrame(tools, fg_color='transparent')
         metrics.grid(row=1, column=0, sticky='w', padx=3, pady=(2, 4))
         self.add_button = ctk.CTkButton(tools, text='Add account', image=glyph('plus', '#dfc6ff'), compound='left', width=175, height=43, corner_radius=12, fg_color='#282033', hover_color='#3b2b50', text_color='#f2e8ff', border_width=1, border_color='#8e68c3', font=ctk.CTkFont(self.display_font, 13, 'bold'), command=self.toggle_tokenbar)
-        self.add_button.grid(row=0, column=1, rowspan=2, sticky='e', padx=(3, 2))
+        self.add_button.grid(row=0, column=2, rowspan=2, sticky='e', padx=(3, 2))
+        self.language_button = ctk.CTkButton(tools, text='RU / EN', width=78, height=43, corner_radius=12, fg_color='#38234c', hover_color='#513267', border_width=1, border_color=self.EDGE, command=self.switch_language)
+        self.language_button.grid(row=0, column=1, rowspan=2, sticky='e', padx=(8, 9))
+        self.source_tabs = SourceTabs(accounts_tab, self, self.filter_source, english=LANGUAGE == 'en')
+        self.source_tabs.grid(row=1, column=0, sticky='ew', pady=(4, 12))
         self.total_metric = self.make_metric(metrics, 'Accounts', '#c8b5ff', 0)
         self.pin_metric = self.make_metric(metrics, 'Pinned', '#e9bd94', 1)
         self.group_metric = self.make_metric(metrics, 'Groups', '#8de8db', 2)
         filters = ctk.CTkFrame(accounts_tab, fg_color=self.CARD, corner_radius=14, border_width=1, border_color=self.EDGE)
-        filters.grid(row=1, column=0, sticky='ew', pady=(0, 9))
+        filters.grid(row=2, column=0, sticky='ew', pady=(0, 9))
         filters.columnconfigure(0, weight=1)
-        self.search = ctk.CTkEntry(filters, placeholder_text='Search accounts', height=38, corner_radius=10, fg_color='#171522', border_color='#3c354d', text_color=self.TEXT, placeholder_text_color=self.MUTED)
+        self.search = ctk.CTkEntry(filters, placeholder_text='Search accounts', height=38, corner_radius=10, fg_color='#180e29', border_color='#57416f', text_color=self.TEXT, placeholder_text_color=self.MUTED)
         self.search.grid(row=0, column=0, sticky='ew', padx=(10, 7), pady=10)
         self.search.bind('<KeyRelease>', lambda event: self.render_accounts())
         self.search.bind('<Control-KeyPress>', lambda event: self.clipboard_event(event, self.search), add='+')
-        self.group_filter = GroupPicker(filters, values=['All groups'], command=lambda _: self.render_accounts(), width=156, height=38, corner_radius=10, dynamic_resizing=False, fg_color='#29243a', button_color='#39304e', button_hover_color='#514364', dropdown_fg_color=self.CARD, dropdown_hover_color=self.CARD_HOVER, dropdown_text_color=self.TEXT)
+        self.group_filter = GroupPicker(filters, values=['All groups'], command=lambda _: self.render_accounts(), width=134, height=38, corner_radius=10, dynamic_resizing=False, fg_color='#38234c', button_color='#39304e', button_hover_color='#514364', dropdown_fg_color=self.CARD, dropdown_hover_color=self.CARD_HOVER, dropdown_text_color=self.TEXT)
         self.group_filter.grid(row=0, column=1, padx=(0, 7))
-        self.pin_filter = ctk.CTkButton(filters, text='Pinned', image=self.pin_icons[0], width=132, height=38, corner_radius=10, fg_color='#29243a', hover_color=self.CARD_HOVER, text_color='#dcd2ef', command=self.filter_pins)
+        self.pin_filter = ctk.CTkButton(filters, text='Pinned', image=self.pin_icons[0], width=116, height=38, corner_radius=10, fg_color='#38234c', hover_color=self.CARD_HOVER, text_color='#dcd2ef', command=self.filter_pins)
         self.pin_filter.grid(row=0, column=2, padx=(0, 7))
-        ctk.CTkButton(filters, text='', image=glyph('refresh'), width=38, height=38, corner_radius=10, fg_color='#29243a', hover_color=self.CARD_HOVER, command=lambda: self.refresh_accounts(reload_avatars=True)).grid(row=0, column=3, padx=(0, 10))
+        ctk.CTkButton(filters, text='', image=glyph('refresh', '#ddc1f4'), width=38, height=38, corner_radius=10, fg_color='#38234c', hover_color=self.CARD_HOVER, command=lambda: self.refresh_accounts(reload_avatars=True)).grid(row=0, column=3, padx=(0, 10))
         section = ctk.CTkFrame(accounts_tab, fg_color='transparent', corner_radius=0)
-        section.grid(row=2, column=0, sticky='ew', pady=(4, 10), padx=(14, 16))
+        section.grid(row=3, column=0, sticky='ew', pady=(4, 10), padx=(14, 16))
         section.columnconfigure(0, weight=1)
         self.account_count = ctk.CTkLabel(section, text='0 / 0', anchor='w', text_color=self.MUTED, font=ctk.CTkFont(self.display_font, 11))
         self.account_count.grid(row=0, column=0, sticky='w')
-        self.token_check = ctk.CTkButton(section, text='Check validity', image=glyph('shield', '#97e9d4'), width=174, height=34, corner_radius=10, font=ctk.CTkFont(self.display_font, 11, 'bold'), fg_color='#233d3e', hover_color='#335657', text_color='#b9f3e6', command=self.check_tokens)
-        self.delete_selected_button = ctk.CTkButton(section, text='Delete selected', width=180, height=34, corner_radius=10, font=ctk.CTkFont(self.display_font, 11, 'bold'), fg_color='#592c41', hover_color='#7a3b54', state='disabled', command=self.delete_selected_accounts)
+        self.token_check = ctk.CTkButton(section, text='Check validity', image=glyph('shield', '#97e9d4'), width=152, height=34, corner_radius=10, font=ctk.CTkFont(self.display_font, 11, 'bold'), fg_color='#233d3e', hover_color='#335657', text_color='#b9f3e6', command=self.check_tokens)
+        self.delete_selected_button = ctk.CTkButton(section, text='Delete selected', width=144, height=34, corner_radius=10, font=ctk.CTkFont(self.display_font, 11, 'bold'), fg_color='#592c41', hover_color='#7a3b54', state='disabled', command=self.delete_selected_accounts)
         self.delete_selected_button.grid(row=0, column=1, padx=(8, 8))
-        self.delete_all_button = ctk.CTkButton(section, text='Delete all', width=112, height=34, corner_radius=10, font=ctk.CTkFont(self.display_font, 11, 'bold'), fg_color='#592c41', hover_color='#7a3b54', command=lambda: self.delete_selected_accounts(all_accounts=True))
+        self.delete_all_button = ctk.CTkButton(section, text='Delete all', width=98, height=34, corner_radius=10, font=ctk.CTkFont(self.display_font, 11, 'bold'), fg_color='#592c41', hover_color='#7a3b54', command=lambda: self.delete_selected_accounts(all_accounts=True))
         self.delete_all_button.grid(row=0, column=2, padx=(0, 8))
         self.token_check.grid(row=0, column=3, sticky='e')
         self.account_list = AccountCanvas(accounts_tab, self, fg_color='transparent', corner_radius=0, scrollbar_button_color='#40394f', scrollbar_button_hover_color='#956fe4')
-        self.account_list.grid(row=3, column=0, sticky='nsew', pady=(0, 1))
+        self.account_list.grid(row=4, column=0, sticky='nsew', pady=(0, 1))
         self.tabs.on_change = self.update_filter_visibility
-        self.token_bar = ctk.CTkFrame(self, corner_radius=17, fg_color=self.CARD, border_width=1, border_color=self.EDGE)
-        self.token_bar.configure(height=64)
-        self.token_bar.grid_propagate(False)
+        self.token_bar = ctk.CTkFrame(self.tabs.profile_host, corner_radius=20, fg_color='#251833', border_width=1, border_color='#7b5599')
         self.token_bar.columnconfigure(0, weight=1)
-        self.token = ctk.CTkEntry(self.token_bar, placeholder_text='Paste account token', show='', height=42, corner_radius=11, fg_color='#181623', border_color='#3c354d', font=ctk.CTkFont('Consolas', 12))
-        self.token.grid(row=0, column=0, sticky='ew', padx=(14, 12), pady=8)
+        self.token_bar.rowconfigure(7, weight=1)
+        ctk.CTkLabel(self.token_bar, text='Add account', font=(self.display_font, 20, 'bold'), anchor='w').grid(row=0, column=0, sticky='ew', padx=20, pady=(30, 20))
+        ctk.CTkButton(self.token_bar, text='', image=glyph('close'), height=24, width=24, corner_radius=8, fg_color='transparent', hover_color='#513267', command=self.toggle_tokenbar).place(relx=1, x=-12, y=10, anchor='ne')
+        ctk.CTkLabel(self.token_bar, text='Steam sign-in', text_color=self.MUTED, anchor='w').grid(row=1, column=0, sticky='ew', padx=20, pady=(0, 20))
+        ctk.CTkLabel(self.token_bar, text='Account token', text_color='#e4c9fa', anchor='w').grid(row=2, column=0, sticky='ew', padx=20, pady=(8, 6))
+        self.token = ctk.CTkEntry(self.token_bar, placeholder_text='Paste account token', height=46, corner_radius=12, fg_color='#180e29', border_color=self.EDGE, font=('Consolas', 12))
+        self.token.grid(row=3, column=0, sticky='ew', padx=20)
         self.token.bind('<Return>', lambda event: self.start())
         self.token.bind('<Control-KeyPress>', lambda event: self.clipboard_event(event, self.token), add='+')
-        self.enter = ctk.CTkButton(self.token_bar, text='Sign in with token', width=160, height=42, corner_radius=11, fg_color='#8666db', hover_color=self.ACCENT, command=self.start)
-        self.paste_button = ctk.CTkButton(self.token_bar, text='Paste', width=100, height=42, corner_radius=11, fg_color='#2c293d', hover_color='#49405b', command=lambda: self.paste_into(self.token))
-        self.paste_button.grid(row=0, column=1, padx=(0, 8))
-        self.enter.grid(row=0, column=2, padx=(0, 12))
-        ctk.CTkButton(self.token_bar, text='×', width=32, height=32, corner_radius=10, fg_color='#2c293d', hover_color='#49405b', command=self.toggle_tokenbar).grid(row=0, column=3, padx=(0, 12))
+        self.paste_button = ctk.CTkButton(self.token_bar, text='Paste', height=39, corner_radius=11, fg_color='#38234c', hover_color='#513267', command=lambda: self.paste_into(self.token))
+        self.paste_button.grid(row=4, column=0, sticky='ew', padx=20, pady=12)
+        self.enter = ctk.CTkButton(self.token_bar, text='Sign in with token', height=43, corner_radius=12, fg_color='#603783', hover_color='#744799', border_width=1, border_color='#cb8eff', command=self.start)
+        self.enter.grid(row=8, column=0, sticky='ew', padx=20, pady=(10, 12))
+        ctk.CTkButton(self.token_bar, text='Cancel', height=36, corner_radius=11, fg_color='transparent', hover_color='#38234c', command=self.toggle_tokenbar).grid(row=9, column=0, sticky='ew', padx=20, pady=(0, 20))
         self.token_bar.place_forget()
-        self.status_panel = ctk.CTkFrame(self, corner_radius=0, fg_color='#191724')
+        self.status_panel = ctk.CTkFrame(self, corner_radius=0, fg_color='#201632')
         self.status_panel.grid(row=3, column=0, sticky='ew')
         self.status_panel.columnconfigure(1, weight=1)
         scale = self.status_panel._get_widget_scaling()
-        self.status_led = tk.Canvas(self.status_panel, width=round(24 * scale), height=round(24 * scale), highlightthickness=0, bd=0, bg='#191724')
+        self.status_led = tk.Canvas(self.status_panel, width=round(24 * scale), height=round(24 * scale), highlightthickness=0, bd=0, bg='#201632')
         self.status_led.grid(row=0, column=0, padx=(round(18 * scale), round(6 * scale)))
         for radius in (11, 8, 5, 3):
             self.status_led.create_oval(*[v * scale for v in (12 - radius, 12 - radius, 12 + radius, 12 + radius)], outline='', tags='light')
-        self.prepare_light(self.ACCENT, '#191724')
+        self.prepare_light(self.ACCENT, '#201632')
         self.status = ctk.CTkLabel(self.status_panel, text='Ready', text_color=self.TEXT, anchor='w', justify='left', wraplength=560, font=ctk.CTkFont(self.display_font, 12, 'bold'), height=24)
         self.status.grid(row=0, column=1, sticky='ew', pady=7)
         self.status_panel.columnconfigure(2, minsize=12)
@@ -1521,21 +1528,39 @@ class App(ctk.CTk):
         sid = self.active_sid
         picture = self.avatar_images.get(sid)
         key = (sid, id(picture))
+        self.profile_panel.update_state()
         if key == self.session_picture_key:
             return
         self.session_picture_key = key
         if picture:
-            source = picture.cget('light_image')
-            self.session_picture = ctk.CTkImage(source, source, size=(30, 30))
+            self.session_picture = ctk.CTkImage(rounded_avatar(picture.cget('light_image')), size=(208, 208))
             self.current_avatar.configure(image=self.session_picture, text='', fg_color='transparent')
         else:
             row = next((r for r in self.account_rows if r['steam_id'] == sid), {})
             initial = str(row.get('name') or sid or '—')[:1].upper()
-            self.current_avatar.configure(image=None, text=initial, fg_color=initial_color(sid) if sid else '#3c314e')
+            self.current_avatar.configure(image=None, text=initial, fg_color=initial_color(sid) if sid else '#39274b')
             self.current_avatar._label.configure(image='')
             self.session_picture = None
         if sid:
             self.request_avatar(sid)
+
+    def filter_source(self, index):
+        self.render_accounts()
+
+    def switch_language(self):
+        if self.busy or self.token_busy:
+            self.set_status('Wait for the current operation to finish', 'pending')
+            return
+        from preferences import save_language
+        language = 'ru' if LANGUAGE == 'en' else 'en'
+        try:
+            save_language(language)
+        except OSError:
+            self.set_status('Could not save language', 'error')
+            return
+        self.language_request = language
+        self.language_state = dict(bulk=self.bulk_tokens.get('1.0', 'end-1c'), mode=self.bulk_mode.get(), token=self.token.get(), source=self.source_tabs.index, pinned=self.pinned_only, query=self.search.get(), page=tuple(self.tabs.pages).index(self.tabs.get()), geometry=self.geometry())
+        self.close()
 
     def token_badge(self, sid):
         return token_status.badge(self.token_results.get(sid, {}), LANGUAGE == 'en')
@@ -1572,6 +1597,15 @@ class App(ctk.CTk):
         ctk.CTkLabel(tab, text=title, anchor='w', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 25, 'bold')).grid(row=0, column=0, sticky='ew', padx=5, pady=(3, 10))
 
     def build_groups_tab(self, tab):
+        host = tab
+        host.columnconfigure(0, weight=1)
+        host.rowconfigure(0, weight=1)
+        self.group_overview = GroupOverview(host, self, self.open_group, self.new_group, english=LANGUAGE == 'en')
+        self.group_overview.grid(row=0, column=0, sticky='nsew')
+        self.group_details = ctk.CTkFrame(host, fg_color=self.BG, corner_radius=0)
+        tab = self.group_details
+        self.group_details_visible = False
+        self.group_detail_offset = 0.0
         self.group_ids = {}
         self.group_names = {}
         self.group_avatar_labels = {}
@@ -1584,14 +1618,16 @@ class App(ctk.CTk):
         self.group_account = tk.StringVar(value='')
         tab.columnconfigure(0, weight=1)
         tab.rowconfigure(3, weight=1)
-        self.page_title(tab, 'Groups')
+        top = ctk.CTkFrame(tab, fg_color='transparent')
+        top.grid(row=0, column=0, sticky='ew', pady=(0, 8))
+        ctk.CTkButton(top, text='All groups', image=glyph('folder'), height=36, fg_color='#38234c', hover_color='#513267', command=self.show_group_overview).pack(side='left')
         panel = ctk.CTkFrame(tab, corner_radius=18, fg_color=self.CARD, border_width=1, border_color=self.EDGE)
         panel.grid(row=1, column=0, sticky='ew', padx=8, pady=(8, 10))
         panel.columnconfigure((0, 1), weight=1, uniform='fields')
         menu_style = dict(height=36, corner_radius=11, fg_color='#2c283c', button_color='#49375f', button_hover_color='#604b7e', text_color=self.TEXT, dropdown_fg_color=self.CARD, dropdown_hover_color=self.CARD_HOVER, dropdown_text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 12))
         self.group_pick = GroupPicker(panel, dynamic_resizing=False, values=['Select a group.'], command=self.select_group, **menu_style)
         self.group_pick.grid(row=0, column=0, sticky='ew', padx=(14, 7), pady=12)
-        self.group_name = ctk.CTkEntry(panel, placeholder_text='Group name', height=36, corner_radius=11, fg_color='#181623', border_color=self.EDGE, text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 12))
+        self.group_name = ctk.CTkEntry(panel, placeholder_text='Group name', height=36, corner_radius=11, fg_color='#180e29', border_color=self.EDGE, text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 12))
         self.group_name.grid(row=0, column=1, sticky='ew', padx=(7, 14), pady=12)
         self.group_name.bind('<Control-KeyPress>', lambda event: self.clipboard_event(event, self.group_name), add='+')
         self.group_name.bind('<Return>', lambda _: self.group_action('create'))
@@ -1599,7 +1635,7 @@ class App(ctk.CTk):
         buttons.grid(row=2, column=0, sticky='ew', padx=8, pady=(0, 10))
         buttons.columnconfigure((0, 1, 2), weight=1, uniform='actions')
         for column, (title, action) in enumerate([('Create group', 'create'), ('Rename', 'rename'), ('Delete group', 'delete')]):
-            ctk.CTkButton(buttons, text=title, height=34, corner_radius=11, fg_color=('#8666db', '#2c293c', '#3c2938')[column], hover_color=('#9570f5', '#444056', '#58283d')[column], border_width=1, border_color=('#a88be9', '#41394f', '#63324b')[column], text_color=('#ffffff', '#e2e7fe', '#ffabc1')[column], font=ctk.CTkFont(self.display_font, 12), command=lambda a=action: self.group_action(a)).grid(row=0, column=column, sticky='ew', padx=(0 if column == 0 else 5, 0 if column == 2 else 5))
+            ctk.CTkButton(buttons, text=title, height=34, corner_radius=11, fg_color=('#603783', '#2c293c', '#3c2938')[column], hover_color=('#9570f5', '#444056', '#58283d')[column], border_width=1, border_color=('#a88be9', '#41394f', '#63324b')[column], text_color=('#ffffff', '#e2e7fe', '#ffabc1')[column], font=ctk.CTkFont(self.display_font, 12), command=lambda a=action: self.group_action(a)).grid(row=0, column=column, sticky='ew', padx=(0 if column == 0 else 5, 0 if column == 2 else 5))
         columns = ctk.CTkFrame(tab, fg_color='transparent')
         columns.grid(row=3, column=0, sticky='nsew', padx=8, pady=(0, 8))
         columns.columnconfigure((0, 1), weight=1, uniform='lists')
@@ -1613,7 +1649,7 @@ class App(ctk.CTk):
             heading = ctk.CTkLabel(pane, text=title, text_color=self.GLOW if column else '#d3baff', anchor='w', font=ctk.CTkFont(self.display_font, 15, 'bold'))
             heading.grid(row=0, column=0, sticky='ew', padx=14, pady=(10, 4))
             if column == 0:
-                self.group_search = ctk.CTkEntry(pane, placeholder_text='Search accounts', height=32, corner_radius=10, fg_color='#181623', border_color=self.EDGE)
+                self.group_search = ctk.CTkEntry(pane, placeholder_text='Search accounts', height=32, corner_radius=10, fg_color='#180e29', border_color=self.EDGE)
                 self.group_search.grid(row=1, column=0, sticky='ew', padx=12, pady=(0, 8))
                 self.group_search.bind('<KeyRelease>', self.group_search_changed)
                 self.group_search.bind('<Control-KeyPress>', lambda event: self.clipboard_event(event, self.group_search), add='+')
@@ -1637,8 +1673,46 @@ class App(ctk.CTk):
             label.grid(row=0, column=1)
             self.group_page_labels.append(label)
             action = 'assign' if column == 0 else 'unassign'
-            button = ctk.CTkButton(pane, text='Add to group' if column == 0 else 'Remove from group', height=36, corner_radius=11, fg_color='#8666db' if column == 0 else '#2b4447', hover_color=self.ACCENT if column == 0 else '#493977', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 12), command=lambda a=action: self.group_action(a))
+            button = ctk.CTkButton(pane, text='Add to group' if column == 0 else 'Remove from group', height=36, corner_radius=11, fg_color='#603783' if column == 0 else '#2b4447', hover_color=self.ACCENT if column == 0 else '#493977', text_color=self.TEXT, font=ctk.CTkFont(self.display_font, 12), command=lambda a=action: self.group_action(a))
             button.grid(row=4, column=0, sticky='ew', padx=12, pady=(4, 12))
+
+    def open_group(self, gid):
+        name = self.group_names.get(gid)
+        if name:
+            self.group_pick.set(name)
+            self.select_group(name)
+        self.group_details_visible = True
+        self.group_details.grid(row=0, column=0, sticky='nsew')
+        self.group_details.update_idletasks()
+        self.group_details.grid_remove()
+        self.group_detail_offset = 14.0
+        self.group_details.place(x=14, y=0, relwidth=1, relheight=1)
+        self.group_details.lift()
+        self.group_overview.grid_remove()
+        self.begin_motion()
+
+    def animate_group_detail(self, dt):
+        if not self.group_details_visible or not self.group_detail_offset:
+            return False
+        self.group_detail_offset *= math.exp(-26 * dt)
+        if self.group_detail_offset < 0.15:
+            self.group_detail_offset = 0.0
+        self.group_details.place_configure(x=round(self.group_detail_offset))
+        return bool(self.group_detail_offset)
+
+    def new_group(self):
+        self.open_group(None)
+        self.group_name.delete(0, 'end')
+        self.group_name.focus_set()
+
+    def show_group_overview(self):
+        self.group_details_visible = False
+        self.group_overview.grid(row=0, column=0, sticky='nsew')
+        self.group_overview.update_idletasks()
+        self.group_overview.lift()
+        self.group_details.place_forget()
+        self.group_detail_offset = 0.0
+        self.group_overview.reveal()
 
     def group_search_changed(self, event=None):
         self.group_pages[0] = 0
@@ -1712,6 +1786,7 @@ class App(ctk.CTk):
         if self.group_account.get() not in self.group_accounts:
             self.group_account.set('')
         self.refresh_group_cards()
+        self.group_overview.set_groups(self.group_names, self.account_rows)
 
     def group_action(self, action):
         if self.busy or self.accounts is None:
@@ -1917,29 +1992,26 @@ class App(ctk.CTk):
         self.token_animating = True
         self.begin_motion()
         if self.token_open:
-            self.token_bar.configure(width=max(300, self.winfo_width() / self.status._get_widget_scaling() - 36))
             self.token_bar.lift()
-            self.status_panel.lift()
+            self.animate_tokenbar(0)
             self.token.focus_set()
+        else:
+            self.search.focus_set()
 
     def animate_tokenbar(self, dt):
         if not self.token_animating:
             return False
         goal = 1.0 if self.token_open else 0.0
-        self.token_position += (goal - self.token_position) * (1 - math.exp(-22 * dt))
-        if abs(goal - self.token_position) < 0.004:
+        self.token_position += (goal - self.token_position) * (1 - math.exp(-25 * dt))
+        if abs(goal - self.token_position) < 0.003:
             self.token_position = goal
             self.token_animating = False
         if self.token_position <= 0:
             self.token_bar.place_forget()
-            if not self.token_open:
-                self.search.focus_set()
             return False
-        scale = self.status._get_widget_scaling()
-        base = -(self.status_panel.winfo_height() / scale + 24)
-        y = base + (1 - self.token_position) * 112
-        self.token_bar.place(relx=0.5, rely=1, anchor='s', y=y)
-        return True
+        self.token_bar.place(relx=1 - self.token_position, rely=0, relwidth=1, relheight=1)
+        self.token_bar.lift()
+        return self.token_animating
 
     def paste_into(self, widget):
         try:
@@ -2008,7 +2080,7 @@ class App(ctk.CTk):
             self.status.configure(wraplength=max(1, int(width) - 4))
         self.account_list.resize()
         if self.token_open or self.token_animating:
-            self.token_bar.configure(width=max(300, self.winfo_width() / self.status._get_widget_scaling() - 36))
+            self.token_animating = True
             self.animate_tokenbar(0)
 
     def refresh_loop(self):
@@ -2064,7 +2136,7 @@ class App(ctk.CTk):
             caption = current.get('name') or current['steam_id'] if current else 'Steam is not running'
             self.session_dot.configure(text_color=self.GLOW if current else self.MUTED)
             if self.current_account.cget('text') != caption:
-                self.current_account.configure(text=caption if len(caption) <= 30 else caption[:29] + '…')
+                self.current_account.configure(text=caption if len(caption) <= 25 else caption[:24] + '…')
             if reload_avatars:
                 self.avatar_attempts.clear()
                 for sid in self.tiles:
@@ -2191,7 +2263,7 @@ class App(ctk.CTk):
         query = self.search.get().strip().casefold()
         selected = self.group_filter.get()
         gid = self.group_ids.get(selected)
-        self.shown_rows = [r for r in self.account_rows if (not self.pinned_only or r.get('pinned')) and (selected == 'All groups' or r.get('group_id', '') == (gid or '')) and (not query or query in ' '.join((str(r.get(k, '')) for k in ('name', 'login', 'steam_id'))).casefold())]
+        self.shown_rows = [r for r in self.account_rows if (not self.pinned_only or r.get('pinned')) and (not getattr(getattr(self, 'source_tabs', None), 'index', 0) or r.get('source') == 'bulk') and (selected == 'All groups' or r.get('group_id', '') == (gid or '')) and (not query or query in ' '.join((str(r.get(k, '')) for k in ('name', 'login', 'steam_id'))).casefold())]
         self.account_list.set_rows(self.shown_rows, animate=True)
 
     def begin_motion(self):
@@ -2226,7 +2298,7 @@ class App(ctk.CTk):
         query = self.search.get().strip().casefold()
         selected_group = self.group_filter.get()
         group_id = self.group_ids.get(selected_group)
-        self.shown_rows = [r for r in self.account_rows if (not self.pinned_only or r.get('pinned')) and (selected_group == 'All groups' or r.get('group_id', '') == (group_id or '')) and (not query or query in ' '.join((str(r.get(k, '')) for k in ('name', 'login', 'steam_id'))).casefold())]
+        self.shown_rows = [r for r in self.account_rows if (not self.pinned_only or r.get('pinned')) and (not getattr(getattr(self, 'source_tabs', None), 'index', 0) or r.get('source') == 'bulk') and (selected_group == 'All groups' or r.get('group_id', '') == (group_id or '')) and (not query or query in ' '.join((str(r.get(k, '')) for k in ('name', 'login', 'steam_id'))).casefold())]
         count = len(self.shown_rows)
         caption = f'{count} / {len(self.account_rows)}'
         if caption != self.account_count.cget('text'):
@@ -2372,8 +2444,8 @@ class App(ctk.CTk):
                 self.avatar_images.pop(discard)
                 self.avatar_attempts.pop(discard, None)
                 self.avatar_stale.discard(discard)
-        if image.width > 84:
-            image = image.resize((84, 84), Image.Resampling.LANCZOS)
+        if image.width > 192:
+            image = image.resize((192, 192), Image.Resampling.LANCZOS)
         existing = self.avatar_images.get(sid)
         if existing is not None:
             current = existing.cget('light_image')
@@ -2396,7 +2468,7 @@ class App(ctk.CTk):
             try:
                 image, stale = self.avatars.local(sid)
                 if image is not None:
-                    image = image.resize((84, 84), Image.Resampling.LANCZOS)
+                    image = image.resize((192, 192), Image.Resampling.LANCZOS)
             except Exception:
                 image, stale = (None, True)
             self.messages.put(('disk', sid, (image, stale)))
@@ -2430,8 +2502,8 @@ class App(ctk.CTk):
                 continue
             try:
                 image = self.avatars.fetch(sid)
-                if image.width > 84:
-                    image = image.resize((84, 84), Image.Resampling.LANCZOS)
+                if image.width > 192:
+                    image = image.resize((192, 192), Image.Resampling.LANCZOS)
                 self.avatar_failures.pop(sid, None)
             except Exception as error:
                 image = None
@@ -2448,9 +2520,11 @@ class App(ctk.CTk):
     def animate(self):
         now = time.perf_counter()
         if not self.winfo_ismapped():
+            self.finish_pin()
             self.animation_last = self.animation_next = now
             self.animation_job = self.after(80, self.animate)
             return
+        self.begin_motion()
         elapsed = now - self.animation_last
         dt = max(0.001, min(0.08, elapsed))
         self.animation_last = now
@@ -2459,13 +2533,13 @@ class App(ctk.CTk):
             del self.frame_intervals[:300]
         self.tabs.step(dt)
         overlay_moving = self.animate_tokenbar(dt)
+        source_moving = self.source_tabs.step(dt)
         moving = self.account_list.step(dt) if self.tabs.get() == 'Accounts' else False
         if self.tabs.get() == 'Groups':
+            moving = self.animate_group_detail(dt) or self.group_overview.step(dt) or moving
             moving = any([listing.step(dt) for listing in self.group_lists]) or moving
-        if moving or overlay_moving:
+        if moving or overlay_moving or source_moving:
             self.begin_motion()
-        elif self.motion_timer is not None:
-            self.finish_pin()
         if not moving:
             self.draw_light(now)
         self.animation_next += 1 / 60
@@ -2527,7 +2601,7 @@ class App(ctk.CTk):
             except (AttributeError, OSError):
                 pass
         scale = self.toast_detail._get_widget_scaling()
-        width = min(round(396 * scale), max(round(280 * scale), right - left - 32))
+        width = min(round(460 * scale), max(round(280 * scale), right - left - 32))
         return (width, max(left + 16, right - width - 18), top + 18)
 
     def dismiss_toast(self):
@@ -2548,56 +2622,53 @@ class App(ctk.CTk):
             self.toast.attributes('-topmost', True)
             if sys.platform == 'win32':
                 self.toast.attributes('-transparentcolor', self.toast_mask)
-            self.toast_panel = ctk.CTkFrame(self.toast, corner_radius=21, fg_color='#211e2e', bg_color=self.toast_mask, border_width=1, border_color='#51455d')
+            self.toast_panel = ctk.CTkFrame(self.toast, corner_radius=21, fg_color='#251833', bg_color=self.toast_mask, border_width=1, border_color='#73528e')
             self.toast_panel.pack(fill='both', expand=True)
             body = ctk.CTkFrame(self.toast_panel, fg_color='transparent')
-            body.pack(fill='x', padx=12, pady=(14, 10))
+            body.pack(fill='both', expand=True, padx=20, pady=(23, 17))
             body.columnconfigure(1, weight=1)
-            self.toast_badge = ctk.CTkFrame(body, width=54, height=54, corner_radius=16, fg_color='#342a46', border_width=1, border_color=self.ACCENT)
-            self.toast_badge.grid(row=0, column=0, rowspan=2, padx=(2, 12), sticky='w')
+            self.toast_badge = ctk.CTkFrame(body, width=76, height=76, corner_radius=0, fg_color='transparent')
+            self.toast_badge.grid(row=0, column=0, rowspan=2, padx=(0, 19))
             self.toast_badge.grid_propagate(False)
-            self.toast_avatar = ctk.CTkLabel(self.toast_badge, text='', image=self.brand_image, width=42, height=42)
-            self.toast_avatar.place(relx=0.5, rely=0.5, anchor='center')
-            self.toast_title = ctk.CTkLabel(body, text='', anchor='w', height=23, font=ctk.CTkFont(self.display_font, 14, 'bold'), text_color=self.TEXT)
-            self.toast_title.grid(row=0, column=1, sticky='sw')
-            self.toast_detail = ctk.CTkLabel(body, text='', anchor='w', justify='left', wraplength=240, height=21, text_color='#c1b6d2', font=ctk.CTkFont(self.display_font, 12))
-            self.toast_detail.grid(row=1, column=1, sticky='nw')
-            ctk.CTkButton(body, text='', image=glyph('close', '#c6b9d5'), width=28, height=28, corner_radius=9, fg_color='#342d41', hover_color='#4b405b', command=self.dismiss_toast).grid(row=0, column=2, rowspan=2, sticky='ne', padx=(5, 1))
-            self.toast_track = tk.Canvas(self.toast_panel, height=4, bg='#211e2e', highlightthickness=0, bd=0)
-            self.toast_track.pack(fill='x', padx=17, pady=(0, 14))
-            self.toast_track.create_rectangle(0, 0, 1, 1, outline='', fill='#3c334a', tags='track')
-            self.toast_track.create_rectangle(0, 0, 1, 1, outline='', fill=color, tags='fill')
+            scale = self.status._get_widget_scaling()
+            self.toast_icon = tk.Canvas(self.toast_badge, width=round(76 * scale), height=round(76 * scale), bg='#251833', bd=0, highlightthickness=0)
+            self.toast_icon.place(relx=0.5, rely=0.5, anchor='center')
+            self.toast_avatar = ctk.CTkLabel(self.toast_badge, text='', width=68, height=68)
+            self.toast_title = ctk.CTkLabel(body, text='', height=24, anchor='w', justify='left', wraplength=290, font=(self.display_font, 15, 'bold'), text_color=self.TEXT)
+            self.toast_title.grid(row=0, column=1, sticky='sw', pady=(6, 0))
+            self.toast_detail = ctk.CTkLabel(body, text='', height=23, anchor='w', justify='left', wraplength=290, font=(self.display_font, 12), text_color='#bfa7d2')
+            self.toast_detail.grid(row=1, column=1, sticky='nw', pady=(3, 4))
+            ctk.CTkButton(self.toast_panel, text='', image=glyph('close', '#b8a5cd'), width=24, height=24, corner_radius=8, fg_color='transparent', hover_color='#513267', command=self.dismiss_toast).place(relx=1, x=-13, y=10, anchor='ne')
+            self.toast_track = tk.Canvas(self.toast_panel, height=3, bg='#251833', highlightthickness=0, bd=0)
+            self.toast_track.pack(fill='x', padx=21, pady=(0, 18))
+            self.toast_track.create_rectangle(0, 0, 1, 1, outline='', tags='track')
+            self.toast_track.create_rectangle(0, 0, 1, 1, outline='', tags='fill')
         continuing = self.toast.winfo_viewable() and self.toast_kind == 'progress'
         if self.toast_job is not None:
             self.after_cancel(self.toast_job)
-            self.toast_job = None
+        self.toast_job = None
         self.toast_text = (text, kind)
         self.toast_kind = kind
         self.toast_color = color
-        self.toast_title.configure(text={'progress': 'Working', 'success': 'Done', 'error': 'Action failed', 'invalid': 'Sign-in incomplete', 'pending': 'Waiting'}[kind], text_color=color)
+        self.toast_title.configure(text={'progress': 'Working', 'success': 'Done', 'error': 'Action failed', 'invalid': 'Sign-in incomplete', 'pending': 'Waiting'}[kind], text_color=self.TEXT)
         if kind == 'error' and getattr(self, 'toast_context', None) == 'groups':
             self.toast_title.configure(text='Groups')
-        if getattr(self, 'toast_context', None) == 'login':
+        if getattr(self, 'toast_context', None) == 'login' or text in (LOGIN_PROMPT, FAILED_LOGIN):
             self.toast_title.configure(text='Steam sign-in')
-        if text in (LOGIN_PROMPT, FAILED_LOGIN):
-            self.toast_title.configure(text='Steam sign-in')
-        self.toast_badge.configure(fg_color=self.blend('#292439', color, 0.12), border_color=self.blend('#41374b', color, 0.65))
-        self.toast_panel.configure(border_color=self.blend('#45374f', color, 0.36))
-        self.toast_avatar.configure(image=self.avatar_images.get(self.toast_sid, self.brand_image))
         if nickname:
             self.toast_title.configure(text='Signed in to Steam')
             self.toast_detail.configure(text=nickname)
-            if self.toast_sid not in self.avatar_images:
-                self.request_avatar(self.toast_sid)
         else:
             self.toast_detail.configure(text=text[:180])
+        self.update_toast_symbol()
         width, x, y = self.toast_position()
-        scale = self.toast_detail._get_widget_scaling()
-        self.toast_detail.configure(wraplength=max(90, width / scale - 130))
-        track_width = width - 2 * round(17 * scale)
+        scale = self.status._get_widget_scaling()
+        self.toast_detail.configure(wraplength=max(120, width / scale - 132))
+        self.toast_title.configure(wraplength=max(120, width / scale - 132))
+        track_width = width - 2 * round(21 * scale)
         self.toast_track.configure(width=track_width, height=max(2, round(3 * scale)))
         self.toast.update_idletasks()
-        height = max(round(92 * scale), self.toast_panel.winfo_reqheight() + 2)
+        height = max(round(140 * scale), self.toast_panel.winfo_reqheight())
         self.toast_geometry = (width, height, x, y)
         self.toast_started = time.monotonic()
         if not continuing:
@@ -2610,10 +2681,40 @@ class App(ctk.CTk):
         self.toast.deiconify()
         self.animate_toast()
 
+    def update_toast_symbol(self):
+        c = self.toast_icon
+        c.delete('all')
+        self.toast_avatar.place_forget()
+        if self.toast_kind == 'success' and self.toast_sid:
+            picture = self.avatar_images.get(self.toast_sid)
+            if picture:
+                self.toast_picture = ctk.CTkImage(rounded_avatar(picture.cget('light_image')), size=(68, 68))
+                self.toast_avatar.configure(text='', image=self.toast_picture)
+            else:
+                row = next((r for r in self.account_rows if r['steam_id'] == self.toast_sid), {})
+                self.toast_avatar.configure(text=str(row.get('name') or '—')[:1].upper(), image=None, font=(self.display_font, 30, 'bold'), text_color='#e5d5ff')
+                self.request_avatar(self.toast_sid)
+            self.toast_avatar.place(relx=0.5, rely=0.5, anchor='center')
+            return
+        scale = self.status._get_widget_scaling()
+
+        def line(points):
+            c.create_line(*[v * scale for point in points for v in point], fill=self.toast_color, width=2 * scale, capstyle='round', joinstyle='round')
+        if self.toast_kind == 'progress':
+            c.create_arc(24 * scale, 24 * scale, 52 * scale, 52 * scale, start=30, extent=285, style='arc', outline=self.toast_color, width=2 * scale, tags='spinner')
+        elif self.toast_kind in ('error', 'invalid'):
+            line([(28, 28), (48, 48)])
+            line([(48, 28), (28, 48)])
+        elif self.toast_kind == 'success':
+            line([(25, 38), (35, 47), (51, 28)])
+        else:
+            c.create_oval(25 * scale, 25 * scale, 51 * scale, 51 * scale, outline=self.toast_color, width=2 * scale)
+            line([(38, 30), (38, 39), (44, 42)])
+
     def prepare_strip(self, width, height, accent):
         self.toast_strip_size = (width, height)
         self.toast_track.coords('track', 0, 0, width, height)
-        self.toast_track.itemconfigure('track', fill=self.blend('#211e2e', accent, 0.16))
+        self.toast_track.itemconfigure('track', fill=self.blend('#251833', accent, 0.16))
         self.toast_track.itemconfigure('fill', fill=accent)
 
     def animate_toast(self):
@@ -2633,6 +2734,7 @@ class App(ctk.CTk):
             self.toast_pose = pose
         w, h = self.toast_strip_size
         if self.toast_until is None:
+            self.toast_icon.itemconfigure('spinner', start=round(-now * 210) % 360)
             travel = (now - self.toast_started) * w * 0.75
             x0 = int(travel % (w + w * 0.28) - w * 0.28)
             self.toast_track.coords('fill', max(0, x0), 0, min(w, max(0, x0 + int(w * 0.28))), h)
@@ -2728,7 +2830,7 @@ class App(ctk.CTk):
                     if payload is not None:
                         self.remember_picture(identifier, payload)
                         if identifier == self.toast_sid and self.toast is not None and self.toast_text:
-                            self.toast_avatar.configure(image=self.avatar_images[identifier])
+                            self.update_toast_symbol()
                         for group_label in self.group_avatar_labels.get(identifier, ()):
                             if group_label.winfo_exists() and group_label.cget('image') is not self.avatar_images[identifier]:
                                 group_label.configure(image=self.avatar_images[identifier], text='', corner_radius=0, fg_color='transparent')
@@ -2850,7 +2952,17 @@ class App(ctk.CTk):
                 self.after_cancel(job)
         if self.toast is not None:
             self.toast.destroy()
+        for job in self.tk.call('after', 'info'):
+            try:
+                self.tk.call('after', 'cancel', job)
+            except tk.TclError:
+                pass
         self.destroy()
+        from customtkinter.windows.widgets.scaling.scaling_tracker import ScalingTracker
+        from customtkinter.windows.widgets.appearance_mode.appearance_mode_tracker import AppearanceModeTracker
+        ScalingTracker.update_loop_running = False
+        AppearanceModeTracker.update_loop_running = False
         gc.collect()
 if __name__ == '__main__':
-    App().mainloop()
+    from launcher import run
+    run()

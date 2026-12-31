@@ -27,7 +27,7 @@ class GroupList(ctk.CTkFrame):
         for i in range(24):
             tag='g'+str(i)
             slot=dict(tag=tag,sid=None,photo=None,model=None)
-            slot['card']=self.canvas.create_rectangle(0,0,1,1,fill='#181623',outline=app.EDGE,tags=tag)
+            slot['card']=self.canvas.create_polygon(0,0,1,1,2,2,smooth=True,splinesteps=12,fill='#180e29',outline=app.EDGE,tags=tag)
             slot['image']=self.canvas.create_image(0,0,anchor='nw',tags=tag)
             for key in ('initial','name','sidtext','detail'):
                 slot[key]=self.canvas.create_text(0,0,text='',anchor='w',tags=tag)
@@ -84,8 +84,10 @@ class GroupList(ctk.CTkFrame):
             if slot['model']==model:continue
             i=self.slots.index(slot);y=(i*78+2)*s
             c.itemconfigure(slot['tag'],state='normal')
-            c.coords(slot['card'],2*s,y,width-3*s,y+72*s)
-            c.itemconfigure(slot['card'],fill=self.app.ACTIVE_CARD if sid==self.selected else '#181623',
+            x,w,h,r=2*s,width-5*s,72*s,20*s
+            c.coords(slot['card'],x+r,y,x+w-r,y,x+w,y,x+w,y+r,x+w,y+h-r,x+w,y+h,
+                     x+w-r,y+h,x+r,y+h,x,y+h,x,y+h-r,x,y+r,x,y)
+            c.itemconfigure(slot['card'],fill=self.app.ACTIVE_CARD if sid==self.selected else '#180e29',
                             outline=self.app.ACCENT if sid==self.selected else self.app.EDGE,width=max(1,s))
             c.coords(slot['image'],12*s,y+15*s)
             slot['photo']=picture.create_scaled_photo_image(s,'dark') if picture else None
@@ -135,7 +137,12 @@ class GroupPicker(ctk.CTkFrame):
                                hover_color=style.get('button_hover_color','#49375f'),text_color=self.ink,
                                command=self.open,**({'font':font} if font else {}))
         self.face.grid(row=0,column=0,sticky='nsew')
-        self.arrow=ctk.CTkLabel(self,text='⌄',width=22,height=22,text_color='#d7c5f4',fg_color=fg)
+        from krite_ui import glyph
+        self.arrow=ctk.CTkLabel(self,text='',image=glyph('chevron','#ddc1f4'),width=20,height=20,fg_color=fg)
+        hover=style.get('button_hover_color','#513267')
+        for widget in (self.face,self.arrow):
+            widget.bind('<Enter>',lambda _:self.arrow.configure(fg_color=hover),add='+')
+            widget.bind('<Leave>',lambda _:self.arrow.configure(fg_color=fg),add='+')
         self.arrow.place(relx=1,rely=.5,x=-14,anchor='center')
         self.arrow.bind('<Button-1>',lambda _:self.open())
         self.face.bind('<KeyPress-Down>',lambda _:self.open())
@@ -165,20 +172,22 @@ class GroupPicker(ctk.CTkFrame):
             self.close_popup();return
         if not self.values:return
         scale=self._get_widget_scaling();row=max(24,round(34*scale))
-        width=max(140,self.winfo_width());height=min(len(self.values),8)*row+12
+        width=max(140,self.winfo_width());height=min(len(self.values),8)*row+26
         x=self.winfo_rootx();y=self.winfo_rooty()+self.winfo_height()+5
         x=max(0,min(x,self.winfo_screenwidth()-width-6))
         if y+height>self.winfo_screenheight()-28:
             y=max(4,self.winfo_rooty()-height-5)
-        p=tk.Toplevel(self.winfo_toplevel(),bg=self.surface)
+        p=tk.Toplevel(self.winfo_toplevel(),bg='#010203')
+        if p.tk.call('tk','windowingsystem')=='win32':p.attributes('-transparentcolor','#010203')
         p.withdraw();p.overrideredirect(True);p.transient(self.winfo_toplevel())
         p.attributes('-topmost',True)
         p.geometry(f'{width}x{height}+{x}+{y}')
         self.popup=p;self.row_height=row;self.popup_width=width
-        frame=tk.Frame(p,bg='#66517e',bd=1)
+        frame=ctk.CTkFrame(p,fg_color=self.surface,bg_color='#010203',corner_radius=15,
+                          border_width=1,border_color='#73528e')
         frame.pack(fill='both',expand=True)
         canvas=tk.Canvas(frame,bg=self.surface,highlightthickness=0,bd=0,takefocus=True)
-        canvas.pack(side='left',fill='both',expand=True)
+        canvas.pack(side='left',fill='both',expand=True,padx=8,pady=8)
         bar=ctk.CTkScrollbar(frame,width=10,command=canvas.yview,fg_color=self.surface,
                               button_color='#5a456e',button_hover_color='#a990ff')
         if len(self.values)>8:bar.pack(side='right',fill='y')
@@ -188,7 +197,12 @@ class GroupPicker(ctk.CTkFrame):
         font=tkfont.Font(family=getattr(self.winfo_toplevel(),'display_font','Segoe UI'),size=-round(12*scale))
         self.items=[]
         for i,name in enumerate(self.values):
-            rect=canvas.create_rectangle(5,5+i*row,width-15,5+(i+1)*row,fill=self.hover_color if i==self.active else self.surface,outline='')
+            xx,yy,ww,hh=2,3+i*row,width-35,row-2
+            rr=8
+            rect=canvas.create_polygon(xx+rr,yy,xx+ww-rr,yy,xx+ww,yy,xx+ww,yy+rr,
+                xx+ww,yy+hh-rr,xx+ww,yy+hh,xx+ww-rr,yy+hh,xx+rr,yy+hh,xx,yy+hh,
+                xx,yy+hh-rr,xx,yy+rr,xx,yy,smooth=True,splinesteps=10,
+                fill=self.hover_color if i==self.active else self.surface,outline='')
             text=name
             while font.measure(text)>width-40*scale and len(text)>2:text=text[:-2]+'…'
             canvas.create_text(13*scale,5+(i+.5)*row,text=text,anchor='w',font=font,fill=self.ink)

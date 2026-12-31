@@ -10,6 +10,7 @@ permissions:
 jobs:
   release:
     runs-on: windows-2022
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -17,17 +18,17 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: requirements-build.txt
-      - name: Build Russian and English apps
+      - name: Build unified bilingual app
         shell: pwsh
         run: |
           $version = "1.0.$env:GITHUB_RUN_NUMBER"
           Set-Content -Path build_info.py -Value "VERSION = '$version'" -Encoding utf8
           python -m pip install -r requirements-build.txt
           python make_english.py
+          python make_installer_art.py
           python -m unittest discover -s . -q
           if ($LASTEXITCODE -ne 0) { throw "Unit tests failed" }
-          python -m PyInstaller --clean --noconfirm --onefile --windowed --name krite-account-manager --icon assets/krite.ico --add-data "assets;assets" --collect-data customtkinter app.py
-          python -m PyInstaller --clean --noconfirm --onefile --windowed --name krite-account-manager-en --icon assets/krite.ico --add-data "assets;assets" --collect-data customtkinter app_en.py
+          python -m PyInstaller --clean --noconfirm --onefile --windowed --name krite-account-manager --icon assets/krite.ico --add-data "assets;assets" --collect-data customtkinter launcher.py
       - name: Install pinned Inno Setup 6.7.4
         shell: pwsh
         run: |

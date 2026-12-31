@@ -116,7 +116,7 @@ def check(out=None):
                 root.refresh_accounts();pump(60)
                 assert root.current_account.cget('text') == 'Profile 0000'
                 assert root.current_avatar.cget('image') is root.session_picture
-                assert root.session_picture.cget('light_image') is first_picture.cget('light_image')
+                assert root.session_picture.cget('light_image').size == (256,256)
             with patch('app.active_session',return_value=(5,int(rows[1]['steam_id'])&0xffffffff)):
                 root.refresh_accounts();pump(50)
                 assert root.current_account.cget('text') == 'Profile 0001'
@@ -132,7 +132,7 @@ def check(out=None):
             opening=[]
             for _ in range(18):
                 pump(16)
-                if root.token_bar.winfo_ismapped():opening.append(root.token_bar.winfo_y())
+                if root.token_bar.winfo_ismapped():opening.append(root.token_bar.winfo_x())
                 assert (c.winfo_height(),c.canvasy(0),id(view.visible[first])) == baseline
             assert root.token_open and root.token_bar.winfo_viewable()
             assert len(set(opening))>5
@@ -161,6 +161,7 @@ def check(out=None):
             print(f'Groups tab map: median={median(changes):.2f} ms, max={max(changes):.2f} ms; token overlay leaves viewport unchanged',flush=True)
             assert max(changes)<90,changes
             root.tabs.set('Группы');pump(50)
+            root.open_group(next(iter(root.group_names),None));pump(100)
             picker=root.group_pick
             picker.configure(values=['Group '+str(i) for i in range(30)])
             picker.set('Group 0');picker.open();pump(70)

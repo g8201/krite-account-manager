@@ -15,7 +15,14 @@ OutputDir=installer-out
 OutputBaseFilename=krite-account-manager-setup
 Compression=lzma2
 SolidCompression=yes
-WizardStyle=modern
+WizardStyle=modern dark includetitlebar
+WizardBackColor=$321620
+WizardImageBackColor=$321620
+WizardSmallImageBackColor=$321620
+WizardImageFile=assets\installer-side.bmp
+WizardSmallImageFile=assets\installer-small.bmp
+WizardSizePercent=110
+DisableWelcomePage=no
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 CloseApplications=yes
@@ -31,19 +38,20 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "dist\krite-account-manager.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "dist\krite-account-manager-en.exe"; DestDir: "{app}"; Flags: ignoreversion
+
+[InstallDelete]
+Type: files; Name: "{app}\krite-account-manager-en.exe"
+
+[INI]
+Filename: "{app}\language.ini"; Section: "Krite"; Key: "Language"; String: "{language}"
 
 [Icons]
-Name: "{autoprograms}\Krite Account Manager"; Filename: "{app}\krite-account-manager.exe"; Languages: russian
-Name: "{autoprograms}\Krite Account Manager"; Filename: "{app}\krite-account-manager-en.exe"; Languages: english
-Name: "{autodesktop}\Krite Account Manager"; Filename: "{app}\krite-account-manager.exe"; Tasks: desktopicon; Languages: russian
-Name: "{autodesktop}\Krite Account Manager"; Filename: "{app}\krite-account-manager-en.exe"; Tasks: desktopicon; Languages: english
+Name: "{autoprograms}\Krite Account Manager"; Filename: "{app}\krite-account-manager.exe"
+Name: "{autodesktop}\Krite Account Manager"; Filename: "{app}\krite-account-manager.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\krite-account-manager.exe"; Description: "{cm:LaunchProgram,Krite Account Manager}"; Flags: nowait postinstall skipifsilent; Languages: russian
-Filename: "{app}\krite-account-manager-en.exe"; Description: "{cm:LaunchProgram,Krite Account Manager}"; Flags: nowait postinstall skipifsilent; Languages: english
-Filename: "{app}\krite-account-manager.exe"; Flags: nowait skipifnotsilent; Languages: russian; Check: IsKriteUpdate
-Filename: "{app}\krite-account-manager-en.exe"; Flags: nowait skipifnotsilent; Languages: english; Check: IsKriteUpdate
+Filename: "{app}\krite-account-manager.exe"; Description: "{cm:LaunchProgram,Krite Account Manager}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\krite-account-manager.exe"; Flags: nowait skipifnotsilent; Check: IsKriteUpdate
 
 [CustomMessages]
 russian.KriteLocked=Не удалось обновить Krite. Закройте все окна Krite и повторите обновление. Если ошибка повторится, проверьте доступ к папке установки.

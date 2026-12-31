@@ -1,6 +1,22 @@
 # Krite Account Manager
 
-A Windows 11 account switcher with Russian and English desktop applications. It reads saved Steam account metadata, displays avatars, and prepares sign-in from a token supplied by the user. The purple interface has smooth cards and top-right desktop status notifications with an animated glowing progress indicator.
+A Windows 11 account switcher with one bilingual desktop application. It reads saved Steam account metadata, displays avatars, and prepares sign-in from a token supplied by the user. The purple interface has smooth cards and top-right desktop status notifications with an animated glowing progress indicator.
+
+## Amethyst interface
+
+The app includes a Russian/English language switch. The installer installs one executable and lets you choose the installation language. Language changes preserve the current filter and unsaved form input in memory.
+
+- Current Steam account panel on the right, with a large avatar and SteamID.
+- The status indicates the local Steam session. It does not claim remote online presence.
+- Accounts includes All accounts and From bulk import filters. Bulk import remains a separate workspace page.
+- Add account slides into the right panel without resizing the account list.
+- Groups opens a card overview and an editor for the selected group.
+- Bulk import uses side-by-side input and results with save/launch mode above.
+- Large notifications use the account avatar for successful sign-in and minimal symbols for other states.
+- Cached neon navigation, smooth scrolling and transitions use a shared 60 Hz UI clock.
+- A high-resolution Windows timer is active while the window is visible. There is no zero-delay repaint loop.
+
+The native viewport is tested with 1000 synthetic profiles and reuses canvas row slots. Frame-rate targets are measured on the test machine and are not a guarantee for every PC.
 
 Click the pin beside **Sign in** to keep an account at the top. **Pinned** filters the list, and search works within the filter. Pins are stored locally. Discord Rich Presence includes a **GitHub** button linking to this repository.
 
