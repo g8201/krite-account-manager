@@ -235,7 +235,7 @@ class Navigation(ctk.CTkFrame):
         self.rowconfigure(0, weight=1)
         font = owner.display_font
         self.bar = bar = ctk.CTkFrame(self, width=218, fg_color='#201632', corner_radius=20)
-        bar.grid(row=0, column=0, sticky='ns')
+        bar.grid(row=0, column=0, sticky='ns',padx=(14,0),pady=14)
         bar.grid_propagate(False)
         bar.columnconfigure(0, weight=1)
         bar.rowconfigure(5, weight=1)

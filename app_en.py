@@ -1548,7 +1548,7 @@ class App(ctk.CTk):
         self.render_accounts()
 
     def switch_language(self):
-        if self.busy or self.token_busy:
+        if self.busy or self.token_busy or self.opening_sid is not None:
             self.set_status('Wait for the current operation to finish', 'pending')
             return
         from preferences import save_language
@@ -1559,7 +1559,7 @@ class App(ctk.CTk):
             self.set_status('Could not save language', 'error')
             return
         self.language_request = language
-        self.language_state = dict(bulk=self.bulk_tokens.get('1.0', 'end-1c'), mode=self.bulk_mode.get(), token=self.token.get(), source=self.source_tabs.index, pinned=self.pinned_only, query=self.search.get(), page=tuple(self.tabs.pages).index(self.tabs.get()), geometry=self.geometry())
+        self.language_state = dict(bulk=self.bulk_tokens.get('1.0', 'end-1c'), mode=self.bulk_mode.get(), token=self.token.get(), source=self.source_tabs.index, pinned=self.pinned_only, query=self.search.get(), page=tuple(self.tabs.pages).index(self.tabs.get()), geometry=self.geometry(), drawer=self.token_open, selected=list(self.selected_sids), group=self.group_filter.get(), group_id=self.group_ids.get(self.group_filter.get()))
         self.close()
 
     def token_badge(self, sid):
